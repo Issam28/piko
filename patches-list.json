@@ -1,6 +1,6 @@
 {
   "NOTE": "Do NOT manually edit this file. This file is automatically updated when semantic release (release.yml) runs. Manually editing this file can break your releases and break third party tools that use this file.",
-  "version": "3.12.0-dev.11",
+  "version": "3.12.0-dev.12",
   "patches": [
     {
       "name": "Add ability to copy media link",
@@ -4687,6 +4687,47 @@
     {
       "name": "NewX: Hide profile header actions",
       "description": "Hides the Grok and search buttons in the top-right corner of NewX profile pages, keeping only the overflow menu.",
+      "default": true,
+      "category": "NewX patches",
+      "compatiblePackages": [
+        {
+          "packageName": "com.twitter.android",
+          "name": "NewX",
+          "description": null,
+          "apkFileType": "APKM",
+          "appIconColor": "#000000",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "12.45.1-prod.01",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            },
+            {
+              "version": "12.46.1-prod.01",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": 29,
+              "description": null
+            },
+            {
+              "version": "12.48.0-prod.01",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": 32,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
+      "name": "NewX: Hide search bar",
+      "description": "Removes the search bar on Explore and across NewX, and blocks opening the search screen.",
       "default": true,
       "category": "NewX patches",
       "compatiblePackages": [
