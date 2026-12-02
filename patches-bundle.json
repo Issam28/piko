@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-02T15:16:00",
-  "description": "## [3.12.0-dev.12](https://github.com/Issam28/piko/commit/f422eb7f) (2026-12-02)\n\n### ✨ New Features\n\n* **Twitter:** Add `NewX: Hide search bar` (removes the search bar on Explore and across the app, and blocks opening the search screen via Explore tab re-tap/long-press or search buttons) under **Piko settings → Content → Search** ([f422eb7f](https://github.com/Issam28/piko/commit/f422eb7f))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.12/patches-3.12.0-dev.12.mpp",
-  "version": "3.12.0-dev.12"
+  "created_at": "2026-12-02T16:03:00",
+  "description": "## [3.12.0-dev.13](https://github.com/Issam28/piko/commit/a435437a) (2026-12-02)\n\n### ✨ New Features\n\n* **Twitter:** Add `NewX: Hide Today's news` (removes the Today's News section on Explore) and `NewX: Hide Posts for you` (removes the Posts for you section on Explore without affecting Home, Profile, Search, or Trends) under **Piko settings → Content** ([a435437a](https://github.com/Issam28/piko/commit/a435437a))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.13/patches-3.12.0-dev.13.mpp",
+  "version": "3.12.0-dev.13"
 }
