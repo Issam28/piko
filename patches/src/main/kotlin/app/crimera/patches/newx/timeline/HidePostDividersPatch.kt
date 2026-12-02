@@ -529,9 +529,9 @@ private fun patchReplyFacepileDivider(
     }
 }
 
-private data class TimelineModuleDividerTarget(
+private data class TimelineModuleDividerOwner(
     val method: Method,
-    val callIndex: Int,
+    val callCount: Int,
 )
 
 private fun Method.matchesMethodReference(reference: MethodReference): Boolean =
@@ -569,21 +569,22 @@ private fun Method.timelineModuleLazyHelpers(): List<Method> {
     }
 }
 
-private fun resolveTimelineModuleDividerTarget(builderMethod: Method): TimelineModuleDividerTarget {
+private fun resolveTimelineModuleDividerOwner(builderMethod: Method): TimelineModuleDividerOwner {
     val candidateMethods = listOf(builderMethod) + builderMethod.timelineModuleLazyHelpers()
-    val targets =
-        candidateMethods.flatMap { candidate ->
-            val instructions = candidate.implementation?.instructions?.toList() ?: return@flatMap emptyList()
-            instructions.timelineModuleDividerItemIndices { adapterType, discriminator ->
-                dividerLambdaCaseBlock(adapterType, discriminator)
-            }.map { callIndex ->
-                TimelineModuleDividerTarget(method = candidate, callIndex = callIndex)
-            }
+    val owners =
+        candidateMethods.mapNotNull { candidate ->
+            val instructions = candidate.implementation?.instructions?.toList() ?: return@mapNotNull null
+            val calls =
+                instructions.timelineModuleDividerItemIndices { adapterType, discriminator ->
+                    dividerLambdaCaseBlock(adapterType, discriminator)
+                }
+            if (calls.isEmpty()) return@mapNotNull null
+            TimelineModuleDividerOwner(method = candidate, callCount = calls.size)
         }
     return requireExactlyOne(
-        label = "NewX timeline module divider item",
-        candidates = targets,
-        describe = { target -> "${target.method}@${target.callIndex}" },
+        label = "NewX timeline module divider owner",
+        candidates = owners,
+        describe = { owner -> "${owner.method} (${owner.callCount} divider items)" },
     )
 }
 
@@ -595,8 +596,8 @@ private fun patchTimelineModuleDividers(
             label = "NewX timeline module builder",
             candidates = NewXTimelineModuleBuilderFingerprint.scopedMatchAllOrNull().orEmpty(),
         )
-    val target = resolveTimelineModuleDividerTarget(builder.originalMethod)
-    val originalMethod = target.method
+    val targetOwner = resolveTimelineModuleDividerOwner(builder.originalMethod)
+    val originalMethod = targetOwner.method
     val originalRegisterCount =
         originalMethod.implementation?.registerCount
             ?: throw PatchException("NewX timeline module divider owner has no implementation")
@@ -619,25 +620,31 @@ private fun patchTimelineModuleDividers(
     owner.methods.add(method)
 
     // cloneMutable prepends parameter-preserving moves, shifting instruction indices.
-    val callIndex =
-        requireExactlyOne(
-            label = "NewX timeline module divider item after clone",
-            candidates =
-                method.instructions.toList().timelineModuleDividerItemIndices { adapterType, discriminator ->
-                    dividerLambdaCaseBlock(adapterType, discriminator)
-                },
+    val callIndices =
+        method.instructions.toList().timelineModuleDividerItemIndices { adapterType, discriminator ->
+            dividerLambdaCaseBlock(adapterType, discriminator)
+        }
+    if (callIndices.size != targetOwner.callCount) {
+        throw PatchException(
+            "Expected ${targetOwner.callCount} NewX timeline module divider item(s) after clone, " +
+                "found ${callIndices.size}: $callIndices",
         )
+    }
     val settingRegister = originalRegisterCount
-    val read =
-        setting.injectReadWithDefault(
-            method = method,
-            index = callIndex,
-            defaultValue = false,
-            registerRange = settingRegister..settingRegister + 1,
-        )
-    method.insertHook(index = read.nextIndex, relocateBranchTargets = false) {
-        // Skip the divider call (the original instruction) when the setting is enabled.
-        ifNez(read.register, Target.AfterOriginal(1))
+    // Patch in descending order so earlier call indices stay valid when multiple branches
+    // (normal module footer and feedback-collapsed module early return) emit the divider item.
+    callIndices.sortedDescending().forEach { callIndex ->
+        val read =
+            setting.injectReadWithDefault(
+                method = method,
+                index = callIndex,
+                defaultValue = false,
+                registerRange = settingRegister..settingRegister + 1,
+            )
+        method.insertHook(index = read.nextIndex, relocateBranchTargets = false) {
+            // Skip the divider call (the original instruction) when the setting is enabled.
+            ifNez(read.register, Target.AfterOriginal(1))
+        }
     }
 }
 

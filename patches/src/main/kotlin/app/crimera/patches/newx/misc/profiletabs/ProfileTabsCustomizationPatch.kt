@@ -57,13 +57,12 @@ private const val PROFILE_TAB_REGISTER_DESCRIPTOR =
 
 /**
  * Feature-switch literals that exist only in the profile page builder's tab-list arm. Each one is
- * unique in the APK, and the method has to contain all three, so a relocated builder still
+ * unique in the APK, and the method has to contain all of them, so a relocated builder still
  * resolves and a split builder fails closed instead of matching a partial shape.
  */
 private val PROFILE_TAB_STABLE_STRINGS =
     listOf(
         "x_lite_profile_combined_posts_highlights_enabled",
-        "x_lite_profile_photos_videos_tabs_enabled",
         "x_lite_profile_all_posts_tab_enabled",
     )
 

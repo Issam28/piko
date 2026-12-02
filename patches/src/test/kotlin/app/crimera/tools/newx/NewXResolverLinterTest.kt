@@ -142,6 +142,8 @@ class NewXResolverLinterTest {
             )
         val renderer = renderer(listOf("Landroid/view/View;", "I"))
         val swappedRenderer = renderer(listOf("I", "Landroid/view/View;"))
+        val twoIntRenderer = renderer(listOf("Landroid/window/SplashScreenView;", "I", "I", "Lkotlin/jvm/functions/Function1;"))
+        val threeIntRenderer = renderer(listOf("Landroid/window/SplashScreenView;", "I", "I", "I"))
         val invalidRenderer = renderer(listOf("Landroid/view/View;", "Ljava/lang/String;"))
 
         assertNull(resolveLaunchRevealRenderer(emptyList(), emptyList()))
@@ -152,8 +154,13 @@ class NewXResolverLinterTest {
         assertEquals(renderer, resolveLaunchRevealRenderer(listOf(marker), listOf(renderer)))
         assertTrue(isLaunchRevealRenderer(swappedRenderer))
         assertEquals(swappedRenderer, resolveLaunchRevealRenderer(listOf(marker), listOf(swappedRenderer)))
+        assertTrue(isLaunchRevealRenderer(twoIntRenderer))
+        assertEquals(twoIntRenderer, resolveLaunchRevealRenderer(listOf(marker), listOf(twoIntRenderer)))
+        assertFalse(isLaunchRevealRenderer(threeIntRenderer))
         assertFalse(isLaunchRevealRenderer(invalidRenderer))
         assertTrue(hasObjectAndIntParameterShape(listOf("I", "Lfixture/Callback;"), "Lfixture/Callback;"))
+        assertTrue(hasObjectAndIntParameterShape(listOf("Landroid/window/SplashScreenView;", "I", "I", "Lfixture/Callback;"), "Lfixture/Callback;"))
+        assertFalse(hasObjectAndIntParameterShape(listOf("I", "I", "I", "Lfixture/Callback;"), "Lfixture/Callback;"))
         assertFalse(hasObjectAndIntParameterShape(listOf("I", "Lfixture/OtherCallback;"), "Lfixture/Callback;"))
     }
 
@@ -3608,6 +3615,120 @@ class NewXResolverLinterTest {
                 rowRegister = 7, // register never added to any section
             )
         }
+    }
+
+    @Test
+    fun `void append helper resolves wide and string fields while intervening direct append disqualifies later helper`() {
+        val owner = "Lfixture/ModuleModel;"
+        val voidHelperOwner = "Lfixture/VoidAppendHelper;"
+        val tailHelperOwner = "Lfixture/TailAppendHelper;"
+
+        val voidHelper =
+            ImmutableMethod(
+                voidHelperOwner,
+                "appendLongAndString",
+                listOf("J", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/StringBuilder;")
+                    .map { ImmutableMethodParameter(it, emptySet(), null) },
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                emptySet(),
+                emptySet(),
+                // regs = 5: v0..v1 = J, v2 = String label, v3 = String value, v4 = StringBuilder
+                MethodImplementationBuilder(5).apply {
+                    addInstruction("invoke-virtual {v4, v0, v1}, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v4, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v4, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        val tailHelper =
+            ImmutableMethod(
+                tailHelperOwner,
+                "appendTail",
+                listOf("Ljava/lang/StringBuilder;", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;")
+                    .map { ImmutableMethodParameter(it, emptySet(), null) },
+                "Ljava/lang/String;",
+                AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(4).apply {
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                    addInstruction("move-result-object v0".toInstruction())
+                    addInstruction("return-object v0".toInstruction())
+                }.methodImplementation,
+            )
+        val helperClasses =
+            mapOf(
+                voidHelperOwner to
+                    ImmutableClassDef(
+                        voidHelperOwner,
+                        AccessFlags.PUBLIC.value,
+                        "Ljava/lang/Object;",
+                        emptyList(),
+                        null,
+                        emptySet(),
+                        emptyList(),
+                        listOf(voidHelper),
+                    ),
+                tailHelperOwner to
+                    ImmutableClassDef(
+                        tailHelperOwner,
+                        AccessFlags.PUBLIC.value,
+                        "Ljava/lang/Object;",
+                        emptyList(),
+                        null,
+                        emptySet(),
+                        emptyList(),
+                        listOf(tailHelper),
+                    ),
+            )
+
+        val toStringMethod =
+            ImmutableMethod(
+                owner,
+                "toString",
+                emptyList(),
+                "Ljava/lang/String;",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                // regs = 6: v0..v4 locals, v5 = p0 (this)
+                MethodImplementationBuilder(6).apply {
+                    addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("const-string v1, \"Module(sortIndex=\"".toInstruction())
+                    addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                    addInstruction("const-string v1, \", entryId=\"".toInstruction())
+                    addInstruction("iget-wide v2, v5, $owner->e:J".toInstruction())
+                    addInstruction("iget-object v4, v5, $owner->f:Ljava/lang/String;".toInstruction())
+                    addInstruction("invoke-static {v2, v3, v1, v4, v0}, $voidHelperOwner->appendLongAndString(JLjava/lang/String;Ljava/lang/String;Ljava/lang/StringBuilder;)V".toInstruction())
+                    addInstruction("const-string v1, \", feedbackKeys=\"".toInstruction())
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("iget-object v1, v5, $owner->h:Ljava/util/List;".toInstruction())
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("const-string v1, \", feedbackMetadata=\"".toInstruction())
+                    addInstruction("const-string v2, \")\"".toInstruction())
+                    addInstruction("iget-object v5, v5, $owner->i:Ljava/lang/String;".toInstruction())
+                    addInstruction("invoke-static {v0, v1, v5, v2}, $tailHelperOwner->appendTail(Ljava/lang/StringBuilder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".toInstruction())
+                    addInstruction("move-result-object v5".toInstruction())
+                    addInstruction("return-object v5".toInstruction())
+                }.methodImplementation,
+            )
+
+        assertEquals(
+            "$owner->f:Ljava/lang/String;",
+            toStringMethod.fieldForToStringLabelThroughAppendHelper(", entryId=", helperClasses::get)?.toString(),
+        )
+        assertNull(
+            toStringMethod.fieldForToStringLabelThroughAppendHelper(", feedbackKeys=", helperClasses::get),
+            "directly appended field before a later unrelated formatter must return null so caller falls back to direct label proof",
+        )
+        assertEquals(
+            "$owner->i:Ljava/lang/String;",
+            toStringMethod.fieldForToStringLabelThroughAppendHelper(", feedbackMetadata=", helperClasses::get)?.toString(),
+        )
     }
 
     private fun lint(source: String): List<ResolverLinter.Finding> =

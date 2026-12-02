@@ -384,21 +384,42 @@ private val MERGED_LAMBDA_CONSTRUCTOR_PARAMETERS =
 
 internal fun resolveNavBarItemContent(tabData: NewXNavBarTabData): NavBarItemContentTarget {
     // The content class calls the item renderer, so both are found from the renderer calls.
+    // 12.48 inserted a Compose Color (`J`) tint parameter before `Composer`.
     val rendererCalls =
-        Fingerprint(
-            filters = listOf(
-                methodCall(
-                    parameters = listOf(
-                        ICONS_DESCRIPTOR_PREFIX,
-                        STRING_DESCRIPTOR,
-                        tabData.tabDataValueType,
-                        COMPOSER_DESCRIPTOR,
-                        "I",
+        listOf(
+            Fingerprint(
+                filters = listOf(
+                    methodCall(
+                        parameters = listOf(
+                            ICONS_DESCRIPTOR_PREFIX,
+                            STRING_DESCRIPTOR,
+                            tabData.tabDataValueType,
+                            COMPOSER_DESCRIPTOR,
+                            "I",
+                        ),
+                        returnType = "V",
                     ),
-                    returnType = "V",
                 ),
-            ),
-        ).matchAll()
+            ).matchAllOrNull().orEmpty(),
+            Fingerprint(
+                filters = listOf(
+                    methodCall(
+                        parameters = listOf(
+                            ICONS_DESCRIPTOR_PREFIX,
+                            STRING_DESCRIPTOR,
+                            tabData.tabDataValueType,
+                            "J",
+                            COMPOSER_DESCRIPTOR,
+                            "I",
+                        ),
+                        returnType = "V",
+                    ),
+                ),
+            ).matchAllOrNull().orEmpty(),
+        ).flatten().distinctBy { it.originalMethod.toString() }
+    if (rendererCalls.isEmpty()) {
+        throw PatchException("NewX navigation bar item renderer call was not found for ${tabData.tabDataValueType}")
+    }
     val rendererCandidates =
         rendererCalls.map { match ->
             val reference = match.instructionMatches.first().getInstruction<ReferenceInstruction>()

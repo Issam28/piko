@@ -95,10 +95,11 @@ internal fun hasObjectAndIntParameterShape(
     objectType: String? = null,
 ): Boolean {
     val descriptors = parameterTypes.map(CharSequence::toString)
-    // One Int, the callback object, and any auxiliary object parameters (12.41 appended a
-    // completion lambda); auxiliary primitives are not part of the contract.
+    // One or two Ints (12.48 added a second Int alongside the splash background color), the
+    // callback object, and any auxiliary object parameters (12.41 appended a completion lambda);
+    // other primitives are not part of the contract.
     return descriptors.size >= 2 &&
-        descriptors.count { it == "I" } == 1 &&
+        descriptors.count { it == "I" } in 1..2 &&
         descriptors.all { it == "I" || it.startsWith("L") } &&
         if (objectType == null) {
             descriptors.any { it.startsWith("L") }
@@ -115,6 +116,29 @@ internal fun isLaunchRevealFallbackShape(parameterTypes: List<CharSequence>, cal
         descriptors.all { it.startsWith("L") }
 }
 
+private fun Method.buildsSurfaceControlDirectly(): Boolean =
+    invokeReferences().any { (_, reference) ->
+        reference.definingClass == SURFACE_CONTROL_BUILDER_DESCRIPTOR &&
+            reference.name == "build" &&
+            reference.parameterTypes.isEmpty() &&
+            reference.returnType == "Landroid/view/SurfaceControl;"
+    }
+
+private fun Method.buildsSurfaceControl(): Boolean {
+    if (buildsSurfaceControlDirectly()) return true
+    return staticInvokeReferences().any { (_, reference) ->
+        reference.returnType == "Landroid/view/SurfaceControl;" &&
+            classDefByOrNull(reference.definingClass)?.methods?.any { helper ->
+                AccessFlags.STATIC.isSet(helper.accessFlags) &&
+                    helper.name == reference.name &&
+                    helper.returnType == reference.returnType &&
+                    helper.parameterTypes.map(CharSequence::toString) ==
+                    reference.parameterTypes.map(CharSequence::toString) &&
+                    helper.buildsSurfaceControlDirectly()
+            } == true
+    }
+}
+
 internal fun isLaunchRevealRenderer(method: Method): Boolean =
     AccessFlags.STATIC.isSet(method.accessFlags) &&
         hasObjectAndIntParameterShape(method.parameterTypes)
@@ -123,19 +147,13 @@ private object TwitterLaunchRevealRendererFingerprint : Fingerprint(
     returnType = "V",
     filters = listOf(
         methodCall(
-            definingClass = SURFACE_CONTROL_BUILDER_DESCRIPTOR,
-            name = "build",
-            parameters = emptyList(),
-            returnType = "Landroid/view/SurfaceControl;",
-        ),
-        methodCall(
             definingClass = ATTACHED_SURFACE_CONTROL_DESCRIPTOR,
             name = "buildReparentTransaction",
             parameters = listOf("Landroid/view/SurfaceControl;"),
             returnType = "Landroid/view/SurfaceControl\$Transaction;",
         ),
     ),
-    custom = { method, _ -> isLaunchRevealRenderer(method) },
+    custom = { method, _ -> isLaunchRevealRenderer(method) && method.buildsSurfaceControl() },
 )
 
 private object TwitterLaunchRevealMarkerFingerprint : Fingerprint(

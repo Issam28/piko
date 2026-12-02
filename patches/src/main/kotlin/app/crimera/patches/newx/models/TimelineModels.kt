@@ -2,22 +2,35 @@ package app.crimera.patches.newx.models
 
 import app.crimera.patches.common.ApkScoped
 import app.crimera.patches.newx.misc.extension.newXExtensionPatch
+import app.crimera.patches.newx.timeline.postfilter.fieldForToStringLabelThroughAppendHelper
 import app.crimera.patches.newx.utils.Constants.TIMELINE_FILTER_DESCRIPTOR
 import app.crimera.bytecode.methodReference
 import app.crimera.patches.common.scopedMatchAll
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.Match
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.util.smali.toInstruction
 import app.morphe.patcher.util.getReference
+import app.morphe.patcher.util.numberOfParameterRegisters
 import app.morphe.patcher.util.p0Register
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.MethodImplementationBuilder
+import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 
 private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
@@ -97,6 +110,7 @@ internal data class ResolvedNewXTimelineModels(
     val moduleSortIndexField: FieldReference,
     val moduleEntryIdField: FieldReference,
     val moduleClientEventInfoField: FieldReference,
+    val moduleExtraTrailingFields: List<FieldReference>,
     val moduleItemField: FieldReference,
     val moduleItemDispensableField: FieldReference,
     val moduleConstructor: MethodReference,
@@ -179,13 +193,25 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
     )
 
     val moduleInnerContentField =
-        moduleClass.requireSingleInstanceField(LIST_DESCRIPTOR, "timeline module children")
+        moduleMatch.fieldForToStringLabel("UrtTimelineModule(innerContent=").also { field ->
+            if (field.type != LIST_DESCRIPTOR) {
+                throw PatchException(
+                    "NewX timeline module innerContent is not a List: $field",
+                )
+            }
+        }
     val moduleHeaderField = moduleMatch.fieldForToStringLabel(", moduleHeader=")
     val moduleFooterField = moduleMatch.fieldForToStringLabel(", moduleFooter=")
     val moduleDisplayTypeField = moduleMatch.fieldForToStringLabel(", displayType=")
     val moduleSortIndexField = moduleClass.requireSingleInstanceField("J", "timeline module sort index")
     val moduleEntryIdField =
-        moduleClass.requireSingleInstanceField(STRING_DESCRIPTOR, "timeline module entry ID")
+        resolveModuleToStringField(moduleMatch, ", entryId=").also { field ->
+            if (field.type != STRING_DESCRIPTOR) {
+                throw PatchException(
+                    "NewX timeline module entryId is not a String: $field",
+                )
+            }
+        }
     val moduleClientEventInfoField = moduleMatch.fieldForToStringLabel(", clientEventInfo=")
     val clientEventInfoDescriptor = clientEventInfoMatch.originalClassDef.type
     if (postClientEventInfoField.type != clientEventInfoDescriptor ||
@@ -197,6 +223,31 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
                 "model=$clientEventInfoDescriptor",
         )
     }
+    val moduleExtraTrailingFields =
+        buildList {
+            if (moduleMatch.originalMethod.containsStringLiteral(", feedbackKeys=")) {
+                add(
+                    resolveModuleToStringField(moduleMatch, ", feedbackKeys=").also { field ->
+                        if (field.type != LIST_DESCRIPTOR) {
+                            throw PatchException(
+                                "NewX timeline module feedbackKeys is not a List: $field",
+                            )
+                        }
+                    },
+                )
+            }
+            if (moduleMatch.originalMethod.containsStringLiteral(", feedbackMetadata=")) {
+                add(
+                    resolveModuleToStringField(moduleMatch, ", feedbackMetadata=").also { field ->
+                        if (field.type != STRING_DESCRIPTOR) {
+                            throw PatchException(
+                                "NewX timeline module feedbackMetadata is not a String: $field",
+                            )
+                        }
+                    },
+                )
+            }
+        }
     val moduleConstructorParameters = listOf(
         moduleInnerContentField.type,
         moduleHeaderField.type,
@@ -205,7 +256,7 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
         "J",
         STRING_DESCRIPTOR,
         moduleClientEventInfoField.type,
-    )
+    ) + moduleExtraTrailingFields.map { it.type }
     val moduleConstructor = moduleClass.methods.singleOrNull { method ->
         method.name == "<init>" &&
             method.parameterTypes.map(CharSequence::toString) == moduleConstructorParameters &&
@@ -249,12 +300,23 @@ private fun resolveTimelineModels(): ResolvedNewXTimelineModels {
         moduleSortIndexField = moduleSortIndexField,
         moduleEntryIdField = moduleEntryIdField,
         moduleClientEventInfoField = moduleClientEventInfoField,
+        moduleExtraTrailingFields = moduleExtraTrailingFields,
         moduleItemField = moduleItemField,
         moduleItemDispensableField = moduleItemDispensableField,
         moduleConstructor = moduleConstructor,
         moduleItemConstructor = moduleItemConstructor,
     )
 }
+
+private fun Method.containsStringLiteral(literal: String): Boolean =
+    implementation?.instructions?.any { instruction ->
+        instruction.opcode == Opcode.CONST_STRING &&
+            instruction.getReference<StringReference>()?.string == literal
+    } == true
+
+private fun resolveModuleToStringField(match: Match, label: String): FieldReference =
+    match.originalMethod.fieldForToStringLabelThroughAppendHelper(label, ::classDefByOrNull)
+        ?: match.fieldForToStringLabel(label)
 
 private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
     // Resolve public fields and generated getters into one stable extension-facing contract.
@@ -501,6 +563,11 @@ private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
         models.postDescriptor,
         postPromotedMetadataAccessor,
     )
+    val moduleExtraTrailingAccessors =
+        models.moduleExtraTrailingFields.map { field ->
+            field to moduleClass.resolveFieldAccessor(field, "timeline module trailing field ${field.name}")
+        }
+
     val copyModule =
         filterClass.requireBridge(
             "copyModule",
@@ -508,27 +575,91 @@ private fun patchTimelineModelBridges(models: ResolvedNewXTimelineModels) {
                 "$OBJECT_DESCRIPTOR" + "J$STRING_DESCRIPTOR$OBJECT_DESCRIPTOR",
             OBJECT_DESCRIPTOR,
         )
-    copyModule.patchBridge {
-        val receiver = copyModule.p0Register
-        checkCast(receiver + 1, models.moduleInnerContentField.type)
-        checkCast(receiver + 2, models.moduleHeaderField.type)
-        checkCast(receiver + 3, models.moduleFooterField.type)
-        checkCast(receiver + 4, models.moduleDisplayTypeField.type)
-        checkCast(receiver + 8, models.moduleClientEventInfoField.type)
-        newInstance(receiver, models.moduleDescriptor)
-        invokeDirect(
-            models.moduleConstructor,
-            receiver,
-            receiver + 1,
-            receiver + 2,
-            receiver + 3,
-            receiver + 4,
-            receiver + 5,
-            receiver + 6,
-            receiver + 7,
-            receiver + 8,
-        )
-        returnObject(receiver)
+    if (moduleExtraTrailingAccessors.isEmpty()) {
+        copyModule.patchBridge {
+            val receiver = copyModule.p0Register
+            checkCast(receiver + 1, models.moduleInnerContentField.type)
+            checkCast(receiver + 2, models.moduleHeaderField.type)
+            checkCast(receiver + 3, models.moduleFooterField.type)
+            checkCast(receiver + 4, models.moduleDisplayTypeField.type)
+            checkCast(receiver + 8, models.moduleClientEventInfoField.type)
+            newInstance(receiver, models.moduleDescriptor)
+            invokeDirect(
+                models.moduleConstructor,
+                receiver,
+                receiver + 1,
+                receiver + 2,
+                receiver + 3,
+                receiver + 4,
+                receiver + 5,
+                receiver + 6,
+                receiver + 7,
+                receiver + 8,
+            )
+            returnObject(receiver)
+        }
+    } else {
+        // The 12.48+ UrtTimelineModule constructor appends optional trailing fields (e.g.
+        // feedbackKeys, feedbackMetadata). Preserve them from the original module in p0 and stage
+        // all constructor arguments into contiguous local slots 0..<localSlotCount for range invoke.
+        val extraSlots =
+            moduleExtraTrailingAccessors.sumOf { (field, _) ->
+                if (field.type == "J" || field.type == "D") 2 else 1
+            }
+        val localSlotCount = 9 + extraSlots
+        if (localSlotCount > 16) {
+            throw PatchException(
+                "NewX timeline module copy bridge requires $localSlotCount local slots (max 16 for 4-bit iget)",
+            )
+        }
+        val totalRegisters = localSlotCount + copyModule.numberOfParameterRegisters
+        val replacement =
+            MutableMethod(
+                ImmutableMethod(
+                    filterClass.type,
+                    copyModule.name,
+                    copyModule.parameterTypes.map { ImmutableMethodParameter(it.toString(), emptySet(), null) },
+                    copyModule.returnType,
+                    copyModule.accessFlags,
+                    emptySet(),
+                    emptySet(),
+                    MethodImplementationBuilder(totalRegisters).apply {
+                        addInstruction("return-object v0".toInstruction())
+                    }.methodImplementation,
+                ),
+            )
+        replacement.patchBridge {
+            val receiver = replacement.p0Register
+            move(0, receiver, OBJECT_DESCRIPTOR)
+            checkCast(0, models.moduleDescriptor)
+            var extraSlot = 9
+            moduleExtraTrailingAccessors.forEach { (field, accessor) ->
+                readModelAccessor(accessor, 0, extraSlot)
+                extraSlot += if (field.type == "J" || field.type == "D") 2 else 1
+            }
+            checkCast(receiver + 1, models.moduleInnerContentField.type)
+            checkCast(receiver + 2, models.moduleHeaderField.type)
+            checkCast(receiver + 3, models.moduleFooterField.type)
+            checkCast(receiver + 4, models.moduleDisplayTypeField.type)
+            checkCast(receiver + 8, models.moduleClientEventInfoField.type)
+            newInstance(0, models.moduleDescriptor)
+            move(1, receiver + 1, LIST_DESCRIPTOR)
+            move(2, receiver + 2, OBJECT_DESCRIPTOR)
+            move(3, receiver + 3, OBJECT_DESCRIPTOR)
+            move(4, receiver + 4, OBJECT_DESCRIPTOR)
+            move(5, receiver + 5, "J")
+            move(7, receiver + 7, STRING_DESCRIPTOR)
+            move(8, receiver + 8, OBJECT_DESCRIPTOR)
+            invokeDirect(
+                models.moduleConstructor,
+                *IntArray(localSlotCount) { it },
+            )
+            returnObject(0)
+        }
+        // Remove the single placeholder return-object instruction left behind by patchBridge.
+        replacement.removeInstruction(replacement.instructions.lastIndex)
+        filterClass.methods.remove(copyModule)
+        filterClass.methods.add(replacement)
     }
 }
 

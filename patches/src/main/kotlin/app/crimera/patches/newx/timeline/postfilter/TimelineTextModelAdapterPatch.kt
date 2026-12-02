@@ -288,7 +288,7 @@ internal fun Method.fieldForToStringLabelThroughAppendHelper(
         val instruction = code[index]
         if (instruction.opcode !in setOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)) return@filter false
         val reference = instruction.getReference<MethodReference>() ?: return@filter false
-        reference.returnType == STRING_DESCRIPTOR &&
+        reference.returnType in setOf(STRING_DESCRIPTOR, "V") &&
             reference.parameterTypes.count { it.toString() == "Ljava/lang/StringBuilder;" } == 1
     }
 
@@ -321,8 +321,11 @@ internal fun Method.fieldForToStringLabelThroughAppendHelper(
             if (appendIndex >= formatterIndex) return@filter false
             val append = code[appendIndex]
             val builder = append.registersUsed.firstOrNull() ?: return@filter false
-                builder == builderArgument &&
-                code.subList(appendIndex + 1, formatterIndex).none { it.destinationRegisterOrNull() == builder }
+            builder == builderArgument &&
+                code.subList(appendIndex + 1, formatterIndex).none { intervening ->
+                    intervening.destinationRegisterOrNull() == builder ||
+                        (intervening.getReference<MethodReference>() != null && builder in intervening.registersUsed)
+                }
         })
         val labelArgument = labelArgumentCandidate.takeIf { directAppend == null }
         if (labelArgument == null && directAppend == null) return@flatMap emptyList()

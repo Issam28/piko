@@ -77,7 +77,11 @@ private data class NavBarDestinationSpec(
 
 private val NAV_BAR_DESTINATIONS =
     listOf(
-        NavBarDestinationSpec("BOOKMARKS", "bookmarks_title"),
+        NavBarDestinationSpec(
+            "BOOKMARKS",
+            "bookmarks_title",
+            alternateTitleResourceName = "drawer_history_title",
+        ),
         NavBarDestinationSpec("PROFILE", "drawer_profile_title"),
         NavBarDestinationSpec("LISTS", "drawer_lists"),
         NavBarDestinationSpec(
@@ -292,9 +296,15 @@ private fun resolveItemNavBarDestination(
         spec.alternateTitleResourceName
             ?.takeIf { hasResourceId(ResourceType.STRING, it) }
             ?.let { resourceId(ResourceType.STRING, it) }
-    val titleResourceIds = listOfNotNull(titleResourceId, alternateTitleResourceId).map(Long::toInt).distinct()
-    val branches = titleResourceIds.flatMap(model::branchesWithTitle).distinctBy { it.itemType }
+    val primaryBranches = model.branchesWithTitle(titleResourceId.toInt()).distinctBy { it.itemType }
+    val branches =
+        primaryBranches.ifEmpty {
+            alternateTitleResourceId
+                ?.let { model.branchesWithTitle(it.toInt()).distinctBy { branch -> branch.itemType } }
+                .orEmpty()
+        }
     if (branches.isEmpty()) {
+        val titleResourceIds = listOfNotNull(titleResourceId, alternateTitleResourceId).map(Long::toInt).distinct()
         val nested = titleResourceIds.flatMap(model::branchesWithNestedTitle).distinctBy { it.itemType }
         throw PatchException(
             "NewX drawer item for ${spec.titleResourceName} is not dispatched by its own class" +

@@ -31,6 +31,7 @@ private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
 private const val POST_FAILURE_FIELD_NAME = "POST_FAILURE"
 private const val LIST_DESCRIPTOR = "Ljava/util/List;"
 private const val INTEGER_DESCRIPTOR = "Ljava/lang/Integer;"
+private const val LONG_DESCRIPTOR = "Ljava/lang/Long;"
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
 private const val THROWABLE_DESCRIPTOR = "Ljava/lang/Throwable;"
 private const val SERVER_ERROR_HANDLER_DESCRIPTOR =
@@ -56,19 +57,24 @@ private const val EXCEPTION_DESCRIPTOR = "Ljava/lang/Exception;"
 
 private data class ServerErrorConstructor(
     val className: String,
-    val parameterTypes: List<String>,
+    val acceptedParameterLists: List<List<String>>,
     val marker: String,
 )
 
 private val SERVER_ERROR_CONSTRUCTORS = listOf(
     ServerErrorConstructor(
         className = "XErrors",
-        parameterTypes = listOf(LIST_DESCRIPTOR, STRING_DESCRIPTOR),
+        acceptedParameterLists = listOf(
+            listOf(LIST_DESCRIPTOR, STRING_DESCRIPTOR),
+        ),
         marker = "XErrors(errors=",
     ),
     ServerErrorConstructor(
         className = "HttpException",
-        parameterTypes = listOf("I", INTEGER_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR),
+        acceptedParameterLists = listOf(
+            listOf("I", INTEGER_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR),
+            listOf("I", STRING_DESCRIPTOR, STRING_DESCRIPTOR, INTEGER_DESCRIPTOR, LONG_DESCRIPTOR),
+        ),
         marker = "HttpException(code=",
     ),
 )
@@ -122,7 +128,7 @@ private fun patchServerErrorConstructors() {
 
         val constructors = errorClass.methods.filter { method ->
             method.name == "<init>" &&
-                method.parameterTypes.map { type -> type.toString() } == target.parameterTypes
+                method.parameterTypes.map { type -> type.toString() } in target.acceptedParameterLists
         }
         if (constructors.size != 1) {
             throw PatchException(
