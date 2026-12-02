@@ -1,6 +1,7 @@
 package app.crimera.tools.newx
 
 import app.crimera.patches.newx.misc.bringbacktwitter.hasObjectAndIntParameterShape
+import app.crimera.patches.newx.misc.profileheader.resolveProfileMenuItemsClearTarget
 import app.crimera.patches.newx.misc.bringbacktwitter.isLaunchRevealRenderer
 import app.crimera.patches.newx.misc.bringbacktwitter.resolveLaunchRevealRenderer
 import app.crimera.patches.newx.misc.dynamiccolor.isDefaultPaletteConstructorAdapter
@@ -3729,6 +3730,50 @@ class NewXResolverLinterTest {
             "$owner->i:Ljava/lang/String;",
             toStringMethod.fieldForToStringLabelThroughAppendHelper(", feedbackMetadata=", helperClasses::get)?.toString(),
         )
+    }
+
+    @Test
+    fun `profile menu items resolver proves nullable grok and search writes and rejects null-checked parameters`() {
+        val owner = "Lcom/x/profile/header/ProfileMenuItemsFixture;"
+        val itemType = "Lcom/x/profile/header/Item;"
+        val listType = "Lkotlinx/collections/immutable/ImmutableList;"
+        val grokField =
+            com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(owner, "a", itemType)
+        val searchField =
+            com.android.tools.smali.dexlib2.immutable.reference.ImmutableFieldReference(owner, "b", itemType)
+
+        fun ctor(nullCheckGrok: Boolean): Method =
+            ImmutableMethod(
+                owner,
+                "<init>",
+                listOf(itemType, itemType, listType).map { ImmutableMethodParameter(it, emptySet(), null) },
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(4).apply {
+                    if (nullCheckGrok) {
+                        addInstruction("invoke-virtual {v1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;".toInstruction())
+                    }
+                    addInstruction("invoke-virtual {v3}, Ljava/lang/Object;->getClass()Ljava/lang/Class;".toInstruction())
+                    addInstruction("invoke-direct {v0}, Ljava/lang/Object;-><init>()V".toInstruction())
+                    addInstruction("iput-object v1, v0, $owner->a:$itemType".toInstruction())
+                    addInstruction("iput-object v2, v0, $owner->b:$itemType".toInstruction())
+                    addInstruction("iput-object v3, v0, $owner->f:$listType".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+
+        val target = resolveProfileMenuItemsClearTarget(ctor(nullCheckGrok = false), grokField, searchField)
+        assertEquals(2, target.grokWriteIndex)
+        assertEquals(3, target.searchWriteIndex)
+        assertEquals(1, target.grokValueRegister)
+        assertEquals(2, target.searchValueRegister)
+        assertEquals(0, target.receiverRegister)
+
+        assertFailsWith<PatchException> {
+            resolveProfileMenuItemsClearTarget(ctor(nullCheckGrok = true), grokField, searchField)
+        }
     }
 
     private fun lint(source: String): List<ResolverLinter.Finding> =

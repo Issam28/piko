@@ -518,4 +518,7 @@
     <string name="piko_newx_translation_inline_summary">X\'s inline translate button uses your selected translator instead of Grok. FxTwitter falls back to Google here.</string>
     <string name="piko_newx_translation_translator_title">Translator</string>
     <string name="piko_newx_translation_translator_summary">Choose a free or custom translator and the target language</string>
+
+    <string name="piko_newx_hide_profile_header_actions_title">Hide profile Grok and search buttons</string>
+    <string name="piko_newx_hide_profile_header_actions_summary">Removes the Grok and search icons from the top right of profile pages, keeping only the 3-dot menu</string>
 </resources>
