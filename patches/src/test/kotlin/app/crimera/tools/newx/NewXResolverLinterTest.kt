@@ -39,6 +39,8 @@ import app.crimera.patches.newx.models.isInlineActionKindModelConstructor
 import app.crimera.patches.newx.models.ResolvedNewXInlineActionModels
 import app.crimera.patches.newx.models.resolveInlineActionKindLayoutMethod
 import app.crimera.patches.newx.misc.drawer.parseItemBranches
+import app.crimera.patches.newx.timeline.resolveExploreTimelineModels
+import app.crimera.patches.newx.timeline.resolveTimelineSuccessConstructorParameters
 import app.crimera.patches.newx.timeline.resolveSpacesBarItemsStateFlowUpdate
 import app.crimera.patches.newx.misc.inlineactions.resolveInlineActionKindRenderCall
 import app.crimera.patches.newx.misc.inlineactions.resolveInlineIconSizeHook
@@ -5090,6 +5092,422 @@ class NewXResolverLinterTest {
         val highInstanceOf = highInsns.first { it.opcode == Opcode.INSTANCE_OF } as TwoRegisterInstruction
         assertTrue(highInstanceOf.registerA in 0..15)
         assertEquals(highCopy.registerA, highInstanceOf.registerB)
+    }
+
+    @Test
+    fun `explore timeline model and success parameter resolvers prove models and fail closed`() {
+        val timelineTypeDesc = "Lcom/x/models/timelines/v;"
+        val immutableListDesc = "Lkotlinx/collections/immutable/c;"
+        val refreshStateDesc = "Lcom/x/urt/u3;"
+        val successDesc = "Lcom/x/urt/v3;"
+        val successCtor =
+            ImmutableMethod(
+                successDesc,
+                "<init>",
+                listOf(
+                    ImmutableMethodParameter(timelineTypeDesc, emptySet(), null),
+                    ImmutableMethodParameter(immutableListDesc, emptySet(), null),
+                    ImmutableMethodParameter(refreshStateDesc, emptySet(), null),
+                    ImmutableMethodParameter("Z", emptySet(), null),
+                    ImmutableMethodParameter("Z", emptySet(), null),
+                ),
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(6).apply {
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        val successToString =
+            ImmutableMethod(
+                successDesc,
+                "toString",
+                emptyList(),
+                "Ljava/lang/String;",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(3).apply {
+                    addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("const-string v1, \"Success(timelineType=\"".toInstruction())
+                    addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                    addInstruction("iget-object v1, v2, $successDesc->a:$timelineTypeDesc".toInstruction())
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("const-string v1, \", timelineItems=\"".toInstruction())
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("iget-object v1, v2, $successDesc->b:$immutableListDesc".toInstruction())
+                    addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                    addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                    addInstruction("move-result-object v0".toInstruction())
+                    addInstruction("return-object v0".toInstruction())
+                }.methodImplementation,
+            )
+        val successClass =
+            ImmutableClassDef(
+                successDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(successDesc, "a", timelineTypeDesc, AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                    ImmutableField(successDesc, "b", immutableListDesc, AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                ),
+                listOf(successCtor, successToString),
+            )
+        val offsets = resolveTimelineSuccessConstructorParameters(successClass, successCtor)
+        assertEquals(1, offsets.timelineTypeOffset)
+        assertEquals(2, offsets.timelineItemsOffset)
+
+        val brokenCtor =
+            ImmutableMethod(
+                successDesc,
+                "<init>",
+                listOf(
+                    ImmutableMethodParameter(timelineTypeDesc, emptySet(), null),
+                    ImmutableMethodParameter(timelineTypeDesc, emptySet(), null),
+                    ImmutableMethodParameter(immutableListDesc, emptySet(), null),
+                    ImmutableMethodParameter("Z", emptySet(), null),
+                    ImmutableMethodParameter("Z", emptySet(), null),
+                ),
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                emptySet(),
+                emptySet(),
+                null,
+            )
+        assertFailsWith<PatchException> {
+            resolveTimelineSuccessConstructorParameters(successClass, brokenCtor)
+        }
+
+        val itemIfaceDesc = "Lcom/x/models/timelines/items/p0;"
+        val clientEventInfoDesc = "Lcom/x/models/y0;"
+        val moduleDesc = "Lcom/x/models/timelines/items/b1;"
+        val postDesc = "Lcom/x/models/timelines/items/l1;"
+        val moduleHeaderDesc = "Lcom/x/models/timelinemodule/u;"
+        val urtTrendDesc = "Lcom/x/models/timelines/items/a2;"
+        val trendDesc = "Lcom/x/models/tf;"
+        val urtLabelDesc = "Lcom/x/models/timelines/items/v0;"
+        val labelDesc = "Lcom/x/models/rd;"
+        val urtCursorDesc = "Lcom/x/models/timelines/items/k0;"
+        val urtPivotDesc = "Lcom/x/models/timelines/items/h1;"
+        val appendHelperDesc = "Lads_mobile_sdk/t0;"
+        val builderHelperDesc = "Lads_mobile_sdk/w2;"
+
+        val itemInterface =
+            ImmutableClassDef(
+                itemIfaceDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.INTERFACE.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(itemIfaceDesc, "a", emptyList(), "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null),
+                    ImmutableMethod(itemIfaceDesc, "p", emptyList(), "J", AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null),
+                    ImmutableMethod(itemIfaceDesc, "s", emptyList(), clientEventInfoDesc, AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null),
+                ),
+            )
+        val moduleClass =
+            ImmutableClassDef(moduleDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", listOf(itemIfaceDesc), null, emptySet(), emptyList(), emptyList())
+        val postClass =
+            ImmutableClassDef(postDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", listOf(itemIfaceDesc, "Lcom/x/models/w5;"), null, emptySet(), emptyList(), emptyList())
+
+        val appendHelper =
+            ImmutableClassDef(
+                appendHelperDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        appendHelperDesc,
+                        "D",
+                        listOf(
+                            ImmutableMethodParameter("Ljava/lang/StringBuilder;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/util/List;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/Boolean;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                        ),
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(5).apply {
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val builderHelper =
+            ImmutableClassDef(
+                builderHelperDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        builderHelperDesc,
+                        "s",
+                        listOf(
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null),
+                            ImmutableMethodParameter("Z", emptySet(), null),
+                        ),
+                        "Ljava/lang/StringBuilder;",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val urtTrendClass =
+            ImmutableClassDef(
+                urtTrendDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                listOf(itemIfaceDesc),
+                null,
+                emptySet(),
+                listOf(ImmutableField(urtTrendDesc, "a", trendDesc, AccessFlags.PUBLIC.value, null, emptySet(), emptySet())),
+                listOf(
+                    ImmutableMethod(
+                        urtTrendDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"UrtTimelineTrend(timelineTrend=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $urtTrendDesc->a:$trendDesc".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val trendClass =
+            ImmutableClassDef(
+                trendDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(trendDesc, "g", "Ljava/util/List;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                    ImmutableField(trendDesc, "h", "Ljava/lang/Boolean;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        trendDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"TimelineTrend(thumbnailImageUrl=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("const-string v1, \", isAiTrend=\"".toInstruction())
+                            addInstruction("const-string v2, \", socialContext=\"".toInstruction())
+                            addInstruction("iget-object v3, v5, $trendDesc->g:Ljava/util/List;".toInstruction())
+                            addInstruction("iget-object v4, v5, $trendDesc->h:Ljava/lang/Boolean;".toInstruction())
+                            addInstruction("invoke-static {v0, v3, v1, v4, v2}, $appendHelperDesc->D(Ljava/lang/StringBuilder;Ljava/util/List;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val moduleHeaderClass =
+            ImmutableClassDef(
+                moduleHeaderDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(moduleHeaderDesc, "a", "Ljava/lang/String;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                    ImmutableField(moduleHeaderDesc, "b", "Z", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        moduleHeaderDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("const-string v0, \", isSticky=\"".toInstruction())
+                            addInstruction("const-string v1, \", icon=\"".toInstruction())
+                            addInstruction("const-string v2, \"ModuleHeader(text=\"".toInstruction())
+                            addInstruction("iget-object v3, v5, $moduleHeaderDesc->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("iget-boolean v4, v5, $moduleHeaderDesc->b:Z".toInstruction())
+                            addInstruction("invoke-static {v2, v3, v0, v1, v4}, $builderHelperDesc->s(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val urtLabelClass =
+            ImmutableClassDef(
+                urtLabelDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                listOf(itemIfaceDesc),
+                null,
+                emptySet(),
+                listOf(ImmutableField(urtLabelDesc, "a", labelDesc, AccessFlags.PUBLIC.value, null, emptySet(), emptySet())),
+                listOf(
+                    ImmutableMethod(
+                        urtLabelDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"UrtTimelineLabel(timelineLabel=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $urtLabelDesc->a:$labelDesc".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val labelClass =
+            ImmutableClassDef(
+                labelDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(ImmutableField(labelDesc, "a", "Ljava/lang/String;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet())),
+                listOf(
+                    ImmutableMethod(
+                        labelDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"TimelineLabel(header=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $labelDesc->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val urtCursorClass =
+            ImmutableClassDef(urtCursorDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", listOf(itemIfaceDesc), null, emptySet(), emptyList(), emptyList())
+        val urtPivotClass =
+            ImmutableClassDef(urtPivotDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", listOf(itemIfaceDesc), null, emptySet(), emptyList(), emptyList())
+
+        val classMap =
+            mapOf(
+                itemIfaceDesc to itemInterface,
+                appendHelperDesc to appendHelper,
+                builderHelperDesc to builderHelper,
+            )
+        val componentField = ImmutableFieldReference(clientEventInfoDesc, "a", "Ljava/lang/String;")
+        val resolved =
+            resolveExploreTimelineModels(
+                moduleClass = moduleClass,
+                postClass = postClass,
+                clientEventInfoDescriptor = clientEventInfoDesc,
+                clientEventInfoComponentField = componentField,
+                moduleHeaderClass = moduleHeaderClass,
+                urtTrendClass = urtTrendClass,
+                trendClass = trendClass,
+                urtLabelClass = urtLabelClass,
+                labelClass = labelClass,
+                urtCursorClass = urtCursorClass,
+                urtPivotClass = urtPivotClass,
+                classByType = classMap::get,
+            )
+        assertEquals(itemIfaceDesc, resolved.timelineItemInterfaceDescriptor)
+        assertEquals("a", resolved.timelineItemEntryIdGetter.name)
+        assertEquals("s", resolved.timelineItemClientEventInfoGetter.name)
+        assertEquals("h", resolved.trendIsAiField.name)
+        assertEquals("a", resolved.moduleHeaderTextField.name)
+        assertEquals("a", resolved.labelHeaderField.name)
+        assertEquals(urtCursorDesc, resolved.urtCursorDescriptor)
+        assertEquals(urtPivotDesc, resolved.urtPivotDescriptor)
+
+        // Fail closed when shared UrtTimelineItem interface is missing.
+        val orphanPostClass =
+            ImmutableClassDef(postDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", emptyList(), null, emptySet(), emptyList(), emptyList())
+        assertFailsWith<PatchException> {
+            resolveExploreTimelineModels(
+                moduleClass = moduleClass,
+                postClass = orphanPostClass,
+                clientEventInfoDescriptor = clientEventInfoDesc,
+                clientEventInfoComponentField = componentField,
+                moduleHeaderClass = moduleHeaderClass,
+                urtTrendClass = urtTrendClass,
+                trendClass = trendClass,
+                urtLabelClass = urtLabelClass,
+                labelClass = labelClass,
+                urtCursorClass = urtCursorClass,
+                urtPivotClass = urtPivotClass,
+                classByType = classMap::get,
+            )
+        }
     }
 
     private fun lint(source: String): List<ResolverLinter.Finding> =

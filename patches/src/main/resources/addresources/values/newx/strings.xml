@@ -549,4 +549,8 @@
     <string name="piko_newx_explore_tab_sports">Sports</string>
     <string name="piko_newx_explore_tab_entertainment">Entertainment</string>
     <string name="piko_newx_explore_tab_fun">Fun</string>
+    <string name="piko_newx_hide_todays_news_title">Hide Today\'s news</string>
+    <string name="piko_newx_hide_todays_news_summary">Removes the Today\'s News section from the Explore page</string>
+    <string name="piko_newx_hide_posts_for_you_title">Hide Posts for you</string>
+    <string name="piko_newx_hide_posts_for_you_summary">Removes the Posts for you section from the Explore page</string>
 </resources>

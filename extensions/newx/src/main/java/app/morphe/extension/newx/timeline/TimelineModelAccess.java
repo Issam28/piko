@@ -200,4 +200,44 @@ abstract class TimelineModelAccess {
     Object getAiDetectionSource(Object disclosure) {
         return null;
     }
+
+    boolean isTimelineItem(Object value) {
+        return false;
+    }
+
+    String getTimelineItemEntryId(Object item) {
+        return null;
+    }
+
+    String getTimelineItemClientEventInfoComponent(Object item) {
+        return null;
+    }
+
+    boolean isExploreTrend(Object value) {
+        return false;
+    }
+
+    boolean isExploreTrendAi(Object trend) {
+        return false;
+    }
+
+    String getModuleHeaderText(Object module) {
+        return null;
+    }
+
+    boolean isLabel(Object value) {
+        return false;
+    }
+
+    String getLabelHeader(Object label) {
+        return null;
+    }
+
+    boolean isCursor(Object value) {
+        return false;
+    }
+
+    boolean isPivot(Object value) {
+        return false;
+    }
 }

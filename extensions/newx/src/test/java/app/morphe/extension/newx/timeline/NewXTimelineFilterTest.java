@@ -1090,6 +1090,321 @@ public class NewXTimelineFilterTest {
                 MODELS
         );
     }
+    private enum TimelineType {
+        FOR_YOU,
+        FOLLOWING,
+        EXPLORE_FOR_YOU,
+        GENERIC,
+        SEARCH_TOP,
+        USER_PROFILE_POSTS,
+        CONVERSATION
+    }
+
+    @Test
+    public void disabledTodaysNewsFilterReturnsOriginalList() {
+        List<Object> input = items(module("stories-1", item(aiTrend("trend-1"))));
+        assertSame(
+                input,
+                NewXTimelineFilter.filterTodaysNews(TimelineType.EXPLORE_FOR_YOU, input, false, MODELS)
+        );
+    }
+
+    @Test
+    public void hidesTodaysNewsModuleByStoriesEntryIdAndKeepsRegularTrends() {
+        FakeModule stories = module("stories-123", item(trend("story-item-1")));
+        FakeTrend regularTrend = trend("trend-1");
+        FakePost explorePost = post("explore post");
+        List<Object> input = items(stories, regularTrend, explorePost);
+
+        Object filtered = NewXTimelineFilter.filterTodaysNews(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(regularTrend, explorePost), filtered);
+    }
+
+    @Test
+    public void hidesTodaysNewsAiTrendModuleIncludingShowMoreChromeInAnyLanguage() {
+        FakeModule localizedNewsModule = module(
+                "vertical-module-999",
+                item(aiTrend("trend-ai-1")),
+                item(aiTrend("trend-ai-2")),
+                item(new FakeCursor("cursor-show-more"))
+        );
+        localizedNewsModule.headerText = "Actualit\u00e9s du jour";
+        FakeTrend regularTrend = trend("trend-regular");
+        List<Object> input = items(localizedNewsModule, regularTrend);
+
+        Object filtered = NewXTimelineFilter.filterTodaysNews(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(regularTrend), filtered);
+    }
+
+    @Test
+    public void hidesTodaysNewsHeaderAndComponentVariantsOnExploreForYou() {
+        FakeModule curlyHeaderModule = module("vertical-module-1", item(new FakeEventSummary()));
+        curlyHeaderModule.headerText = "Today\u2019s News";
+
+        FakeTrend componentMatched = trend("trend-opaque");
+        componentMatched.component = "todays_news_story";
+
+        FakeTrend kept = trend("trend-kept");
+        List<Object> input = items(curlyHeaderModule, componentMatched, kept);
+
+        Object filtered = NewXTimelineFilter.filterTodaysNews(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(kept), filtered);
+    }
+
+    @Test
+    public void hidesTodaysNewsStandaloneAiTrendsAndOrphanedLocalizedLabel() {
+        FakeLabel newsLabel = new FakeLabel("label-news", "Noticias de hoy");
+        FakeTrend ai1 = aiTrend("trend-ai-1");
+        FakeTrend ai2 = aiTrend("trend-ai-2");
+        FakeLabel trendingLabel = new FakeLabel("label-trending", "Trending");
+        FakeTrend regular = trend("trend-1");
+        List<Object> input = items(newsLabel, ai1, ai2, trendingLabel, regular);
+
+        Object filtered = NewXTimelineFilter.filterTodaysNews(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(trendingLabel, regular), filtered);
+    }
+
+    @Test
+    public void todaysNewsFilterPreservesAiTrendsOnGenericNewsTabWhileHidingStoriesModules() {
+        FakeModule storiesModule = module("stories-456", item(aiTrend("story-1")));
+        FakeTrend newsTabStory = aiTrend("trend-news-tab-1");
+        List<Object> input = items(storiesModule, newsTabStory);
+
+        Object filtered = NewXTimelineFilter.filterTodaysNews(
+                TimelineType.GENERIC,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(newsTabStory), filtered);
+    }
+
+    @Test
+    public void disabledExplorePostsForYouFilterReturnsOriginalList() {
+        List<Object> input = items(post("explore post"));
+        assertSame(
+                input,
+                NewXTimelineFilter.filterExplorePostsForYou(TimelineType.EXPLORE_FOR_YOU, input, false, MODELS)
+        );
+    }
+
+    @Test
+    public void hidesExplorePostsForYouModulesTopLevelPostsAndOrphanedLabelsInAnyLanguage() {
+        FakeTrend news = aiTrend("trend-ai-1");
+        FakeTrend regularTrend = trend("trend-1");
+        FakeModule localizedPostsModule = module(
+                "vertical-module-posts",
+                item(post("module post 1")),
+                item(post("module post 2")),
+                item(new FakeCursor("cursor-more-posts"))
+        );
+        localizedPostsModule.headerText = "Posts pour vous";
+        FakeLabel localizedPostsLabel = new FakeLabel("label-posts", "Posts pour vous");
+        FakePost standalonePost = post("standalone explore post");
+        FakeCursor bottomCursor = new FakeCursor("cursor-bottom");
+
+        List<Object> input = items(
+                news,
+                regularTrend,
+                localizedPostsModule,
+                localizedPostsLabel,
+                standalonePost,
+                bottomCursor
+        );
+
+        Object filtered = NewXTimelineFilter.filterExplorePostsForYou(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(news, regularTrend, bottomCursor), filtered);
+    }
+
+    @Test
+    public void explorePostsForYouFilterNeverHidesPostsOutsideExploreForYou() {
+        FakePost post1 = post("home post");
+        FakeModule thread = module("conversationthread-1", item(post("reply")));
+        List<Object> input = items(post1, thread);
+
+        for (TimelineType nonExplore : new TimelineType[]{
+                TimelineType.FOR_YOU,
+                TimelineType.FOLLOWING,
+                TimelineType.SEARCH_TOP,
+                TimelineType.USER_PROFILE_POSTS,
+                TimelineType.CONVERSATION,
+                TimelineType.GENERIC
+        }) {
+            assertSame(
+                    "Expected posts untouched on " + nonExplore,
+                    input,
+                    NewXTimelineFilter.filterExplorePostsForYou(nonExplore, input, true, MODELS)
+            );
+        }
+    }
+
+    @Test
+    public void explorePostsForYouRemovesExplicitPostsForYouModuleOnGenericWhileKeepingNormalPosts() {
+        FakeModule explicitPostsForYou = module("vertical-module-pfy", item(post("recommended")));
+        explicitPostsForYou.headerText = "Posts for you";
+        FakePost topicPost = post("clicked trend post");
+        List<Object> input = items(explicitPostsForYou, topicPost);
+
+        Object filtered = NewXTimelineFilter.filterExplorePostsForYou(
+                TimelineType.GENERIC,
+                input,
+                true,
+                MODELS
+        );
+        assertEquals(List.of(topicPost), filtered);
+    }
+
+    @Test
+    public void combinedTodaysNewsAndPostsForYouLeavesOnlyTrendsAndCursorsOnExplore() {
+        FakeModule todaysNews = module("stories-1", item(aiTrend("ai-1")), item(aiTrend("ai-2")));
+        todaysNews.headerText = "Today's News";
+        FakeLabel trendingLabel = new FakeLabel("label-trending", "Trending");
+        FakeTrend trend1 = trend("trend-1");
+        FakeTrend trend2 = trend("trend-2");
+        FakeLabel postsLabel = new FakeLabel("label-posts", "Posts for you");
+        FakePost post1 = post("for you 1");
+        FakePost post2 = post("for you 2");
+        FakeCursor bottomCursor = new FakeCursor("cursor-bottom");
+
+        List<Object> input = items(
+                todaysNews,
+                trendingLabel,
+                trend1,
+                trend2,
+                postsLabel,
+                post1,
+                post2,
+                bottomCursor
+        );
+
+        Object filtered = NewXTimelineFilter.filterTimelineItems(
+                TimelineType.EXPLORE_FOR_YOU,
+                input,
+                false,
+                false,
+                null,
+                Set.of(),
+                false,
+                true,
+                true,
+                Set.of(),
+                Set.of(),
+                false,
+                false,
+                MODELS,
+                new NewXTimelineFilter.ResultMemo()
+        );
+        assertEquals(List.of(trendingLabel, trend1, trend2, bottomCursor), filtered);
+    }
+
+    @Test
+    public void exploreMemoInvalidatesOnTimelineTypeOrToggleChangeAndReplaysCleanly() {
+        NewXTimelineFilter.ResultMemo memo = new NewXTimelineFilter.ResultMemo();
+        FakeLabel postsLabel = new FakeLabel("label-posts", "Posts for you");
+        FakePost post1 = post("post 1");
+        FakePost post2 = post("post 2");
+        List<Object> page1 = items(postsLabel, post1);
+
+        // On Home FOR_YOU, the post is kept.
+        Object homeResult = NewXTimelineFilter.filterTimelineItems(
+                TimelineType.FOR_YOU,
+                page1,
+                false,
+                false,
+                null,
+                Set.of(),
+                false,
+                false,
+                true,
+                Set.of(),
+                Set.of(),
+                false,
+                false,
+                MODELS,
+                memo
+        );
+        assertSame(page1, homeResult);
+
+        // Switching to EXPLORE_FOR_YOU with the same objects must invalidate the memo and remove both.
+        Object explorePage1 = NewXTimelineFilter.filterTimelineItems(
+                TimelineType.EXPLORE_FOR_YOU,
+                page1,
+                false,
+                false,
+                null,
+                Set.of(),
+                false,
+                false,
+                true,
+                Set.of(),
+                Set.of(),
+                false,
+                false,
+                MODELS,
+                memo
+        );
+        assertTrue(((List<?>) explorePage1).isEmpty());
+
+        // Appending page 2 reuses memoized page 1 entries and still drops the orphaned label.
+        List<Object> page2 = items(postsLabel, post1, post2);
+        Object explorePage2 = NewXTimelineFilter.filterTimelineItems(
+                TimelineType.EXPLORE_FOR_YOU,
+                page2,
+                false,
+                false,
+                null,
+                Set.of(),
+                false,
+                false,
+                true,
+                Set.of(),
+                Set.of(),
+                false,
+                false,
+                MODELS,
+                memo
+        );
+        assertTrue(((List<?>) explorePage2).isEmpty());
+    }
+
+    private static FakeTrend trend(String entryId) {
+        FakeTrend trend = new FakeTrend();
+        trend.entryId = entryId;
+        return trend;
+    }
+
+    private static FakeTrend aiTrend(String entryId) {
+        FakeTrend trend = new FakeTrend();
+        trend.entryId = entryId;
+        trend.aiTrend = true;
+        return trend;
+    }
+
     private enum VerifiedType {
         Business,
         Government,
@@ -1169,6 +1484,8 @@ public class NewXTimelineFilterTest {
         private final String entryId;
         private final List<FakeModuleItem> children;
         private Object displayType;
+        private String headerText;
+        private String component;
 
         private FakeModule(String entryId, List<FakeModuleItem> children) {
             this.entryId = entryId;
@@ -1189,12 +1506,41 @@ public class NewXTimelineFilterTest {
         private Object clientEventInfo;
         private Object promotedMetadata;
         private String promotedDescription;
+        private boolean aiTrend;
+        private String component;
     }
 
     private static final class FakeEventSummary {
         private String entryId;
         private Object clientEventInfo;
         private Object promotedMetadata;
+        private String component;
+    }
+
+    private static final class FakeLabel {
+        private final String entryId;
+        private final String header;
+
+        private FakeLabel(String entryId, String header) {
+            this.entryId = entryId;
+            this.header = header;
+        }
+    }
+
+    private static final class FakeCursor {
+        private final String entryId;
+
+        private FakeCursor(String entryId) {
+            this.entryId = entryId;
+        }
+    }
+
+    private static final class FakePivot {
+        private final String entryId;
+
+        private FakePivot(String entryId) {
+            this.entryId = entryId;
+        }
     }
 
     private static class FakeModelAccess extends TimelineModelAccess {
@@ -1211,6 +1557,38 @@ public class NewXTimelineFilterTest {
         @Override String getEventSummaryEntryId(Object eventSummary) { return ((FakeEventSummary) eventSummary).entryId; }
         @Override Object getEventSummaryClientEventInfo(Object eventSummary) { return ((FakeEventSummary) eventSummary).clientEventInfo; }
         @Override Object getEventSummaryPromotedMetadata(Object eventSummary) { return ((FakeEventSummary) eventSummary).promotedMetadata; }
+        @Override boolean isTimelineItem(Object value) {
+            return value instanceof FakeModule
+                    || value instanceof FakePost
+                    || value instanceof FakeTrend
+                    || value instanceof FakeEventSummary
+                    || value instanceof FakeLabel
+                    || value instanceof FakeCursor
+                    || value instanceof FakePivot;
+        }
+        @Override String getTimelineItemEntryId(Object item) {
+            if (item instanceof FakeModule) return ((FakeModule) item).entryId;
+            if (item instanceof FakePost) return ((FakePost) item).entryId;
+            if (item instanceof FakeTrend) return ((FakeTrend) item).entryId;
+            if (item instanceof FakeEventSummary) return ((FakeEventSummary) item).entryId;
+            if (item instanceof FakeLabel) return ((FakeLabel) item).entryId;
+            if (item instanceof FakeCursor) return ((FakeCursor) item).entryId;
+            if (item instanceof FakePivot) return ((FakePivot) item).entryId;
+            return null;
+        }
+        @Override String getTimelineItemClientEventInfoComponent(Object item) {
+            if (item instanceof FakeModule) return ((FakeModule) item).component;
+            if (item instanceof FakeTrend) return ((FakeTrend) item).component;
+            if (item instanceof FakeEventSummary) return ((FakeEventSummary) item).component;
+            return null;
+        }
+        @Override boolean isExploreTrend(Object value) { return value instanceof FakeTrend; }
+        @Override boolean isExploreTrendAi(Object trend) { return ((FakeTrend) trend).aiTrend; }
+        @Override String getModuleHeaderText(Object module) { return ((FakeModule) module).headerText; }
+        @Override boolean isLabel(Object value) { return value instanceof FakeLabel; }
+        @Override String getLabelHeader(Object label) { return ((FakeLabel) label).header; }
+        @Override boolean isCursor(Object value) { return value instanceof FakeCursor; }
+        @Override boolean isPivot(Object value) { return value instanceof FakePivot; }
         @Override Object getModuleItem(Object wrapper) { return ((FakeModuleItem) wrapper).item; }
         @Override boolean isModuleItemDispensable(Object wrapper) {
             return ((FakeModuleItem) wrapper).dispensable;

@@ -30,6 +30,14 @@ public final class NewXTimelineFilter {
     private static final String VERIFIED_TYPE_USER = "User";
     private static final String VERIFIED_TYPE_UNKNOWN = "Unknown";
     private static final String DISCOVER_MORE_ENTRY_ID = "tweetdetailrelatedtweets";
+    private static final String TIMELINE_TYPE_EXPLORE_FOR_YOU = "EXPLORE_FOR_YOU";
+    private static final String TIMELINE_TYPE_GENERIC = "GENERIC";
+    private static final String HIDE_TODAYS_NEWS_SETTING = "newx.explore.hide_todays_news";
+    private static final String HIDE_EXPLORE_POSTS_FOR_YOU_SETTING = "newx.explore.hide_posts_for_you";
+    private static final int REMOVAL_NONE = 0;
+    private static final int REMOVAL_OTHER = 1;
+    private static final int REMOVAL_TODAYS_NEWS = 2;
+    private static final int REMOVAL_EXPLORE_POSTS_FOR_YOU = 3;
     private static final int MAX_PARENT_HOPS = 32;
     private static final ResultMemo RESULT_MEMO = new ResultMemo();
     private static final ThreadLocal<Evaluation> CURRENT_EVALUATION = new ThreadLocal<>();
@@ -120,6 +128,37 @@ public final class NewXTimelineFilter {
         @Override Object getAiDetectionSource(Object disclosure) {
             return NewXTimelineFilter.getAiDetectionSource(disclosure);
         }
+        @Override boolean isTimelineItem(Object value) {
+            return NewXTimelineFilter.isTimelineItem(value);
+        }
+        @Override String getTimelineItemEntryId(Object item) {
+            return NewXTimelineFilter.getTimelineItemEntryId(item);
+        }
+        @Override String getTimelineItemClientEventInfoComponent(Object item) {
+            return NewXTimelineFilter.getTimelineItemClientEventInfoComponent(item);
+        }
+        @Override boolean isExploreTrend(Object value) {
+            return NewXTimelineFilter.isExploreTimelineTrend(value);
+        }
+        @Override boolean isExploreTrendAi(Object trend) {
+            return NewXTimelineFilter.isExploreTrendAi(trend);
+        }
+        @Override String getModuleHeaderText(Object module) {
+            Object header = getModuleHeader(module);
+            return header == null ? null : NewXTimelineFilter.getModuleHeaderText(header);
+        }
+        @Override boolean isLabel(Object value) {
+            return NewXTimelineFilter.isTimelineLabel(value);
+        }
+        @Override String getLabelHeader(Object label) {
+            return NewXTimelineFilter.getTimelineLabelHeader(label);
+        }
+        @Override boolean isCursor(Object value) {
+            return NewXTimelineFilter.isTimelineCursor(value);
+        }
+        @Override boolean isPivot(Object value) {
+            return NewXTimelineFilter.isTimelinePivot(value);
+        }
     };
 
     private NewXTimelineFilter() {
@@ -127,6 +166,11 @@ public final class NewXTimelineFilter {
 
     /** Applies all selected timeline filters in one traversal of the immutable item tree. */
     public static Object filterTimelineItems(Object timelineItems) {
+        return filterTimelineItems(null, timelineItems);
+    }
+
+    /** Applies all selected timeline filters with the timeline's {@code TimelineType}. */
+    public static Object filterTimelineItems(Object timelineType, Object timelineItems) {
         if (timelineItems == null) return null;
 
         boolean filterPromotedItems = readBooleanSetting(
@@ -139,6 +183,14 @@ public final class NewXTimelineFilter {
         );
         boolean hideDiscoverMore = readBooleanSetting(
                 "newx.content.hide_discover_more",
+                false
+        );
+        boolean hideTodaysNews = readBooleanSetting(
+                HIDE_TODAYS_NEWS_SETTING,
+                false
+        );
+        boolean hideExplorePostsForYou = readBooleanSetting(
+                HIDE_EXPLORE_POSTS_FOR_YOU_SETTING,
                 false
         );
         Set<String> aiSourcesToHide = parseAiSources(readStringSetSetting(
@@ -179,12 +231,15 @@ public final class NewXTimelineFilter {
         }
 
         return filterTimelineItems(
+                timelineType,
                 timelineItems,
                 filterPromotedItems,
                 hideWhoToFollow,
                 ruleSnapshot,
                 aiSourcesToHide,
                 hideDiscoverMore,
+                hideTodaysNews,
+                hideExplorePostsForYou,
                 verifiedTypesToHide,
                 whitelist,
                 filterTimeline,
@@ -482,6 +537,58 @@ private static Object filterTimelineItems(
         );
     }
 
+    static Object filterTodaysNews(
+            Object timelineType,
+            Object timelineItems,
+            boolean enabled,
+            TimelineModelAccess modelAccess
+    ) {
+        if (!enabled) return timelineItems;
+        return filterTimelineItems(
+                timelineType,
+                timelineItems,
+                false,
+                false,
+                null,
+                Collections.emptySet(),
+                false,
+                true,
+                false,
+                Collections.emptySet(),
+                Collections.emptySet(),
+                false,
+                false,
+                modelAccess,
+                null
+        );
+    }
+
+    static Object filterExplorePostsForYou(
+            Object timelineType,
+            Object timelineItems,
+            boolean enabled,
+            TimelineModelAccess modelAccess
+    ) {
+        if (!enabled) return timelineItems;
+        return filterTimelineItems(
+                timelineType,
+                timelineItems,
+                false,
+                false,
+                null,
+                Collections.emptySet(),
+                false,
+                false,
+                true,
+                Collections.emptySet(),
+                Collections.emptySet(),
+                false,
+                false,
+                modelAccess,
+                null
+        );
+    }
+
     private static Object filterTimelineItems(
             Object timelineItems,
             boolean filterPromotedItems,
@@ -496,12 +603,15 @@ private static Object filterTimelineItems(
             TimelineModelAccess modelAccess
     ) {
         return filterTimelineItems(
+                null,
                 timelineItems,
                 filterPromotedItems,
                 hideWhoToFollow,
                 ruleSnapshot,
                 aiSourcesToHide,
                 hideDiscoverMore,
+                false,
+                false,
                 verifiedTypesToHide,
                 whitelist,
                 filterTimeline,
@@ -525,24 +635,69 @@ private static Object filterTimelineItems(
             TimelineModelAccess modelAccess,
             ResultMemo memo
     ) {
+        return filterTimelineItems(
+                null,
+                timelineItems,
+                filterPromotedItems,
+                hideWhoToFollow,
+                ruleSnapshot,
+                aiSourcesToHide,
+                hideDiscoverMore,
+                false,
+                false,
+                verifiedTypesToHide,
+                whitelist,
+                filterTimeline,
+                filterThread,
+                modelAccess,
+                memo
+        );
+    }
+
+    static Object filterTimelineItems(
+            Object timelineType,
+            Object timelineItems,
+            boolean filterPromotedItems,
+            boolean hideWhoToFollow,
+            PostFilterRuleStore.Snapshot ruleSnapshot,
+            Set<String> aiSourcesToHide,
+            boolean hideDiscoverMore,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
+            Set<String> verifiedTypesToHide,
+            Set<String> whitelist,
+            boolean filterTimeline,
+            boolean filterThread,
+            TimelineModelAccess modelAccess,
+            ResultMemo memo
+    ) {
         if (timelineItems == null) return null;
+        String timelineTypeName = extractTimelineTypeName(timelineType);
+        boolean isExploreForYou = TIMELINE_TYPE_EXPLORE_FOR_YOU.equals(timelineTypeName);
+        boolean isGeneric = TIMELINE_TYPE_GENERIC.equals(timelineTypeName);
+        boolean activeExplorePostsFilter = hideExplorePostsForYou && (isExploreForYou || isGeneric);
         if (!filterPromotedItems
                 && !hideWhoToFollow
                 && (ruleSnapshot == null || !ruleSnapshot.hasEnabledRules())
                 && (aiSourcesToHide == null || aiSourcesToHide.isEmpty())
                 && (!filterTimeline && !filterThread || verifiedTypesToHide == null || verifiedTypesToHide.isEmpty())
-                && !hideDiscoverMore) {
+                && !hideDiscoverMore
+                && !hideTodaysNews
+                && !activeExplorePostsFilter) {
             return timelineItems;
         }
         if (!(timelineItems instanceof Iterable<?> iterable)) return timelineItems;
 
         if (memo != null) {
             memo.beginPass(new FilterConfig(
+                    timelineTypeName,
                     filterPromotedItems,
                     hideWhoToFollow,
                     ruleSnapshot,
                     aiSourcesToHide,
                     hideDiscoverMore,
+                    hideTodaysNews,
+                    activeExplorePostsFilter,
                     verifiedTypesToHide,
                     whitelist,
                     filterTimeline,
@@ -554,21 +709,38 @@ private static Object filterTimelineItems(
             List<Object> filtered = null;
             List<Object> unchangedPrefix = null;
             List<?> sourceList = timelineItems instanceof List<?> list ? list : null;
+            boolean trackExploreSections = isExploreForYou && (hideTodaysNews || activeExplorePostsFilter);
+            List<Object> topLevelOriginals = trackExploreSections ? new ArrayList<>() : null;
+            List<FilterResult> topLevelResults = trackExploreSections ? new ArrayList<>() : null;
+            boolean removedExploreSectionItem = false;
             int index = 0;
             for (Object original : iterable) {
                 FilterResult result = evaluateTopLevel(original, memo, () -> filterObject(
                         original,
+                        isExploreForYou,
+                        isGeneric,
                         filterPromotedItems,
                         hideWhoToFollow,
                         ruleSnapshot,
                         aiSourcesToHide,
                         hideDiscoverMore,
+                        hideTodaysNews,
+                        activeExplorePostsFilter,
                         verifiedTypesToHide,
                         whitelist,
                         filterTimeline,
                         filterThread,
                         modelAccess
                 ));
+                if (trackExploreSections) {
+                    topLevelOriginals.add(original);
+                    topLevelResults.add(result);
+                    if (result.remove
+                            && (result.removalReason == REMOVAL_TODAYS_NEWS
+                            || result.removalReason == REMOVAL_EXPLORE_POSTS_FOR_YOU)) {
+                        removedExploreSectionItem = true;
+                    }
+                }
                 boolean changed = result.remove || result.item != original;
                 if (!changed) {
                     if (filtered != null) filtered.add(original);
@@ -593,6 +765,18 @@ private static Object filterTimelineItems(
                 index++;
             }
             if (filtered == null) return timelineItems;
+            if (trackExploreSections && removedExploreSectionItem) {
+                List<Object> pruned = pruneOrphanedExploreLabels(
+                        topLevelOriginals,
+                        topLevelResults,
+                        hideTodaysNews,
+                        activeExplorePostsFilter,
+                        modelAccess
+                );
+                if (pruned != null) {
+                    return immutableList(pruned);
+                }
+            }
             return immutableList(filtered);
         } catch (RuntimeException exception) {
             logFailure("top-level timeline filtering", exception);
@@ -667,11 +851,14 @@ private static Object filterTimelineItems(
 
     /** Inputs a memoized result was computed under; any change invalidates the memo. */
     private static final class FilterConfig {
+        private final String timelineTypeName;
         private final boolean filterPromotedItems;
         private final boolean hideWhoToFollow;
         private final PostFilterRuleStore.Snapshot ruleSnapshot;
         private final Set<String> aiSourcesToHide;
         private final boolean hideDiscoverMore;
+        private final boolean hideTodaysNews;
+        private final boolean hideExplorePostsForYou;
         private final Set<String> verifiedTypesToHide;
         private final Set<String> whitelist;
         private final boolean filterTimeline;
@@ -679,22 +866,28 @@ private static Object filterTimelineItems(
         private final TimelineModelAccess modelAccess;
 
         private FilterConfig(
+                String timelineTypeName,
                 boolean filterPromotedItems,
                 boolean hideWhoToFollow,
                 PostFilterRuleStore.Snapshot ruleSnapshot,
                 Set<String> aiSourcesToHide,
                 boolean hideDiscoverMore,
+                boolean hideTodaysNews,
+                boolean hideExplorePostsForYou,
                 Set<String> verifiedTypesToHide,
                 Set<String> whitelist,
                 boolean filterTimeline,
                 boolean filterThread,
                 TimelineModelAccess modelAccess
         ) {
+            this.timelineTypeName = timelineTypeName;
             this.filterPromotedItems = filterPromotedItems;
             this.hideWhoToFollow = hideWhoToFollow;
             this.ruleSnapshot = ruleSnapshot;
             this.aiSourcesToHide = aiSourcesToHide;
             this.hideDiscoverMore = hideDiscoverMore;
+            this.hideTodaysNews = hideTodaysNews;
+            this.hideExplorePostsForYou = hideExplorePostsForYou;
             this.verifiedTypesToHide = verifiedTypesToHide;
             this.whitelist = whitelist;
             this.filterTimeline = filterTimeline;
@@ -705,11 +898,14 @@ private static Object filterTimelineItems(
         private boolean sameAs(FilterConfig other) {
             // The rule store caches its snapshot, so identity tracks rule edits.
             return other != null
+                    && Objects.equals(timelineTypeName, other.timelineTypeName)
                     && filterPromotedItems == other.filterPromotedItems
                     && hideWhoToFollow == other.hideWhoToFollow
                     && ruleSnapshot == other.ruleSnapshot
                     && Objects.equals(aiSourcesToHide, other.aiSourcesToHide)
                     && hideDiscoverMore == other.hideDiscoverMore
+                    && hideTodaysNews == other.hideTodaysNews
+                    && hideExplorePostsForYou == other.hideExplorePostsForYou
                     && Objects.equals(verifiedTypesToHide, other.verifiedTypesToHide)
                     && Objects.equals(whitelist, other.whitelist)
                     && filterTimeline == other.filterTimeline
@@ -767,11 +963,15 @@ private static Object filterTimelineItems(
 
     private static FilterResult filterObject(
             Object original,
+            boolean isExploreForYou,
+            boolean isGeneric,
             boolean filterPromotedItems,
             boolean hideWhoToFollow,
             PostFilterRuleStore.Snapshot ruleSnapshot,
             Set<String> aiSourcesToHide,
             boolean hideDiscoverMore,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
             Set<String> verifiedTypesToHide,
             Set<String> whitelist,
             boolean filterTimeline,
@@ -783,11 +983,15 @@ private static Object filterTimelineItems(
             if (modelAccess.isModuleItem(original)) {
                 return filterModuleItem(
                         original,
+                        isExploreForYou,
+                        isGeneric,
                         filterPromotedItems,
                         hideWhoToFollow,
                         ruleSnapshot,
                         aiSourcesToHide,
                         hideDiscoverMore,
+                        hideTodaysNews,
+                        hideExplorePostsForYou,
                         verifiedTypesToHide,
                         whitelist,
                         filterTimeline,
@@ -797,11 +1001,15 @@ private static Object filterTimelineItems(
             }
             return filterItem(
                     original,
+                    isExploreForYou,
+                    isGeneric,
                     filterPromotedItems,
                     hideWhoToFollow,
                     ruleSnapshot,
                     aiSourcesToHide,
                     hideDiscoverMore,
+                    hideTodaysNews,
+                    hideExplorePostsForYou,
                     verifiedTypesToHide,
                     whitelist,
                     filterTimeline,
@@ -819,11 +1027,15 @@ private static Object filterTimelineItems(
 
     private static FilterResult filterModuleItem(
             Object wrapper,
+            boolean isExploreForYou,
+            boolean isGeneric,
             boolean filterPromotedItems,
             boolean hideWhoToFollow,
             PostFilterRuleStore.Snapshot ruleSnapshot,
             Set<String> aiSourcesToHide,
             boolean hideDiscoverMore,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
             Set<String> verifiedTypesToHide,
             Set<String> whitelist,
             boolean filterTimeline,
@@ -833,11 +1045,15 @@ private static Object filterTimelineItems(
         Object originalItem = modelAccess.getModuleItem(wrapper);
         FilterResult result = filterItem(
                 originalItem,
+                isExploreForYou,
+                isGeneric,
                 filterPromotedItems,
                 hideWhoToFollow,
                 ruleSnapshot,
                 aiSourcesToHide,
                 hideDiscoverMore,
+                hideTodaysNews,
+                hideExplorePostsForYou,
                 verifiedTypesToHide,
                 whitelist,
                 filterTimeline,
@@ -857,11 +1073,15 @@ private static Object filterTimelineItems(
 
     private static FilterResult filterItem(
             Object item,
+            boolean isExploreForYou,
+            boolean isGeneric,
             boolean filterPromotedItems,
             boolean hideWhoToFollow,
             PostFilterRuleStore.Snapshot ruleSnapshot,
             Set<String> aiSourcesToHide,
             boolean hideDiscoverMore,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
             Set<String> verifiedTypesToHide,
             Set<String> whitelist,
             boolean filterVerified,
@@ -871,6 +1091,12 @@ private static Object filterTimelineItems(
             TimelineModelAccess modelAccess
     ) {
         if (item == null) return FilterResult.keep(null);
+        if (hideTodaysNews && isTodaysNewsItem(item, isExploreForYou, isGeneric, modelAccess)) {
+            return FilterResult.removeTodaysNews();
+        }
+        if (hideExplorePostsForYou && isExplorePostsForYouItem(item, isExploreForYou, isGeneric, modelAccess)) {
+            return FilterResult.removeExplorePostsForYou();
+        }
         if (filterPromotedItems) {
             try {
                 if (isPromoted(item, modelAccess)) return FilterResult.remove();
@@ -916,11 +1142,15 @@ private static Object filterTimelineItems(
         if (modelAccess.isModule(item)) {
             return filterModule(
                     item,
+                    isExploreForYou,
+                    isGeneric,
                     filterPromotedItems,
                     hideWhoToFollow,
                     ruleSnapshot,
                     aiSourcesToHide,
                     hideDiscoverMore,
+                    hideTodaysNews,
+                    hideExplorePostsForYou,
                     verifiedTypesToHide,
                     whitelist,
                     filterTimeline,
@@ -1029,11 +1259,15 @@ private static Object filterTimelineItems(
 
     private static FilterResult filterModule(
             Object module,
+            boolean isExploreForYou,
+            boolean isGeneric,
             boolean filterPromotedItems,
             boolean hideWhoToFollow,
             PostFilterRuleStore.Snapshot ruleSnapshot,
             Set<String> aiSourcesToHide,
             boolean hideDiscoverMore,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
             Set<String> verifiedTypesToHide,
             Set<String> whitelist,
             boolean filterTimeline,
@@ -1068,6 +1302,8 @@ private static Object filterTimelineItems(
         List<Object> filteredChildren = null;
         Set<Object> removedPostIds = null;
         boolean changed = false;
+        int exploreRemovalReason = REMOVAL_NONE;
+        boolean hasSurvivingNonChromeChild = false;
         for (int childIndex = 0; childIndex < originalChildren.size(); childIndex++) {
             Object originalChild = originalChildren.get(childIndex);
             if (originalChild == null) {
@@ -1081,11 +1317,15 @@ private static Object filterTimelineItems(
                 originalItem = modelAccess.getModuleItem(originalChild);
                 result = filterItem(
                         originalItem,
+                        isExploreForYou,
+                        isGeneric,
                         filterPromotedItems,
                         hideWhoToFollow,
                         ruleSnapshot,
                         aiSourcesToHide,
                         hideDiscoverMore,
+                        hideTodaysNews,
+                        hideExplorePostsForYou,
                         verifiedTypesToHide,
                         whitelist,
                         filterVerified,
@@ -1112,6 +1352,7 @@ private static Object filterTimelineItems(
                             )
                     );
                 }
+                hasSurvivingNonChromeChild = true;
                 if (filteredChildren != null) filteredChildren.add(originalChild);
                 continue;
             }
@@ -1129,6 +1370,11 @@ private static Object filterTimelineItems(
                     filteredChildren = copyChildrenPrefix(originalChildren, childIndex);
                 }
                 changed = true;
+                if (exploreRemovalReason == REMOVAL_NONE
+                        && (result.removalReason == REMOVAL_TODAYS_NEWS
+                        || result.removalReason == REMOVAL_EXPLORE_POSTS_FOR_YOU)) {
+                    exploreRemovalReason = result.removalReason;
+                }
                 if (modelAccess.isPost(originalItem)) {
                     Object postId = modelAccess.getPostId(originalItem);
                     if (postId != null) {
@@ -1140,6 +1386,9 @@ private static Object filterTimelineItems(
                     }
                 }
                 continue;
+            }
+            if (originalItem != null && !isModuleChromeItem(originalItem, modelAccess)) {
+                hasSurvivingNonChromeChild = true;
             }
             if (result.item == originalItem) {
                 if (filteredChildren != null) filteredChildren.add(originalChild);
@@ -1180,7 +1429,12 @@ private static Object filterTimelineItems(
         }
 
         if (!changed) return FilterResult.keep(module);
-        if (filteredChildren == null || filteredChildren.isEmpty()) return FilterResult.remove();
+        if (filteredChildren == null || filteredChildren.isEmpty()) {
+            return FilterResult.removeWithReason(exploreRemovalReason);
+        }
+        if (exploreRemovalReason != REMOVAL_NONE && !hasSurvivingNonChromeChild) {
+            return FilterResult.removeWithReason(exploreRemovalReason);
+        }
 
         try {
             Object displayType = repairDisplayType(
@@ -1341,6 +1595,216 @@ private static Object filterTimelineItems(
                 || entryId.startsWith(DISCOVER_MORE_ENTRY_ID + "-"));
     }
 
+    private static String extractTimelineTypeName(Object timelineType) {
+        if (timelineType instanceof Enum<?> enumType) {
+            return enumType.name();
+        }
+        if (timelineType instanceof String stringType) {
+            return stringType;
+        }
+        return null;
+    }
+
+    private static boolean isModuleChromeItem(Object item, TimelineModelAccess modelAccess) {
+        return modelAccess.isCursor(item) || modelAccess.isPivot(item);
+    }
+
+    private static Object unwrapTopLevelItem(Object item, TimelineModelAccess modelAccess) {
+        if (item == null) return null;
+        return modelAccess.isModuleItem(item) ? modelAccess.getModuleItem(item) : item;
+    }
+
+    /**
+     * Removes Explore section headers ({@code UrtTimelineLabel}) left orphaned when every content
+     * item between that label and the next label or cursor was removed by Today's News or Posts
+     * for you filtering. Runs after per-item evaluation so {@link ResultMemo} stays context-free.
+     */
+    private static List<Object> pruneOrphanedExploreLabels(
+            List<Object> originals,
+            List<FilterResult> results,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
+            TimelineModelAccess modelAccess
+    ) {
+        int count = originals.size();
+        boolean[] drop = null;
+        for (int i = 0; i < count; i++) {
+            FilterResult result = results.get(i);
+            if (result.remove) continue;
+            Object unwrapped = unwrapTopLevelItem(originals.get(i), modelAccess);
+            if (unwrapped == null || !modelAccess.isLabel(unwrapped)) continue;
+
+            boolean hasSurvivingContent = false;
+            boolean removedExploreSection = false;
+            for (int j = i + 1; j < count; j++) {
+                Object nextUnwrapped = unwrapTopLevelItem(originals.get(j), modelAccess);
+                if (nextUnwrapped != null
+                        && (modelAccess.isLabel(nextUnwrapped) || modelAccess.isCursor(nextUnwrapped))) {
+                    break;
+                }
+                FilterResult nextResult = results.get(j);
+                if (!nextResult.remove) {
+                    hasSurvivingContent = true;
+                    break;
+                }
+                if ((hideTodaysNews && nextResult.removalReason == REMOVAL_TODAYS_NEWS)
+                        || (hideExplorePostsForYou
+                        && nextResult.removalReason == REMOVAL_EXPLORE_POSTS_FOR_YOU)) {
+                    removedExploreSection = true;
+                }
+            }
+            if (!hasSurvivingContent && removedExploreSection) {
+                if (drop == null) drop = new boolean[count];
+                drop[i] = true;
+            }
+        }
+        if (drop == null) return null;
+
+        List<Object> rebuilt = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            if (drop[i]) continue;
+            FilterResult result = results.get(i);
+            if (!result.remove) {
+                rebuilt.add(result.item);
+            }
+        }
+        return rebuilt;
+    }
+
+    private static boolean isTodaysNewsItem(
+            Object item,
+            boolean isExploreForYou,
+            boolean isGeneric,
+            TimelineModelAccess modelAccess
+    ) {
+        if (modelAccess.isModule(item)) {
+            if (isTodaysNewsEntryId(modelAccess.getModuleEntryId(item), isExploreForYou)) {
+                return true;
+            }
+            if (isExploreForYou
+                    && isTodaysNewsComponent(readItemClientEventInfoComponent(item, modelAccess))) {
+                return true;
+            }
+            return (isExploreForYou || isGeneric)
+                    && isTodaysNewsHeaderText(modelAccess.getModuleHeaderText(item));
+        }
+
+        if (isTodaysNewsEntryId(readItemEntryId(item, modelAccess), isExploreForYou)) {
+            return true;
+        }
+        if (isExploreForYou) {
+            if (modelAccess.isExploreTrend(item) && modelAccess.isExploreTrendAi(item)) {
+                return true;
+            }
+            if (isTodaysNewsComponent(readItemClientEventInfoComponent(item, modelAccess))) {
+                return true;
+            }
+        }
+        return (isExploreForYou || isGeneric)
+                && modelAccess.isLabel(item)
+                && isTodaysNewsHeaderText(modelAccess.getLabelHeader(item));
+    }
+
+    private static boolean isExplorePostsForYouItem(
+            Object item,
+            boolean isExploreForYou,
+            boolean isGeneric,
+            TimelineModelAccess modelAccess
+    ) {
+        if (isExploreForYou) {
+            if (modelAccess.isPost(item)) {
+                return true;
+            }
+            if (modelAccess.isModule(item)) {
+                if (isExplorePostsForYouEntryId(modelAccess.getModuleEntryId(item))) {
+                    return true;
+                }
+                return isExplorePostsForYouHeaderText(modelAccess.getModuleHeaderText(item));
+            }
+            return modelAccess.isLabel(item)
+                    && isExplorePostsForYouHeaderText(modelAccess.getLabelHeader(item));
+        }
+        if (isGeneric && modelAccess.isModule(item)) {
+            return isExplorePostsForYouEntryId(modelAccess.getModuleEntryId(item))
+                    || isExplorePostsForYouHeaderText(modelAccess.getModuleHeaderText(item));
+        }
+        return false;
+    }
+
+    private static String readItemEntryId(Object item, TimelineModelAccess modelAccess) {
+        if (modelAccess.isTimelineItem(item)) {
+            return modelAccess.getTimelineItemEntryId(item);
+        }
+        if (modelAccess.isModule(item)) return modelAccess.getModuleEntryId(item);
+        if (modelAccess.isPost(item)) return modelAccess.getPostEntryId(item);
+        if (modelAccess.isTrend(item)) return modelAccess.getTrendEntryId(item);
+        if (modelAccess.isEventSummary(item)) return modelAccess.getEventSummaryEntryId(item);
+        return null;
+    }
+
+    private static String readItemClientEventInfoComponent(Object item, TimelineModelAccess modelAccess) {
+        if (modelAccess.isTimelineItem(item)) {
+            return modelAccess.getTimelineItemClientEventInfoComponent(item);
+        }
+        return null;
+    }
+
+    private static boolean isTodaysNewsEntryId(String entryId, boolean isExploreForYou) {
+        if (entryId == null || entryId.isEmpty()) return false;
+        String lower = entryId.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("stories")) return true;
+        if (lower.contains("todays-news")
+                || lower.contains("todays_news")
+                || lower.contains("today-news")
+                || lower.contains("today_news")
+                || lower.contains("grok-stories")
+                || lower.contains("grok_stories")
+                || lower.contains("explore-stories")
+                || lower.contains("explore_stories")) {
+            return true;
+        }
+        return isExploreForYou && (lower.contains("ai-trend") || lower.contains("ai_trend"));
+    }
+
+    private static boolean isTodaysNewsComponent(String component) {
+        if (component == null || component.isEmpty()) return false;
+        String lower = component.toLowerCase(Locale.ROOT);
+        return "stories".equals(lower)
+                || lower.startsWith("stories_")
+                || lower.startsWith("stories-")
+                || lower.endsWith("_stories")
+                || lower.endsWith("-stories")
+                || lower.contains("todays_news")
+                || lower.contains("todays-news")
+                || lower.contains("grok_stories")
+                || lower.contains("grok-stories")
+                || lower.contains("ai_trend")
+                || lower.contains("ai-trend");
+    }
+
+    private static boolean isTodaysNewsHeaderText(String headerText) {
+        String normalized = normalizeSectionHeader(headerText);
+        return "today's news".equals(normalized) || "todays news".equals(normalized);
+    }
+
+    private static boolean isExplorePostsForYouEntryId(String entryId) {
+        if (entryId == null || entryId.isEmpty()) return false;
+        String lower = entryId.toLowerCase(Locale.ROOT);
+        return lower.contains("posts-for-you") || lower.contains("posts_for_you");
+    }
+
+    private static boolean isExplorePostsForYouHeaderText(String headerText) {
+        String normalized = normalizeSectionHeader(headerText);
+        return "posts for you".equals(normalized);
+    }
+
+    private static String normalizeSectionHeader(String text) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return "";
+        return trimmed.replace('\u2019', '\'').replace('\u2018', '\'').toLowerCase(Locale.ROOT);
+    }
+
     private static boolean isPromoted(Object item, TimelineModelAccess modelAccess) {
         if (modelAccess.isRtbImageAd(item)) return true;
         String entryId = null;
@@ -1424,6 +1888,46 @@ private static Object filterTimelineItems(
     }
 
     private static boolean isTimelineRtbImageAd(Object value) {
+        return false;
+    }
+
+    private static boolean isTimelineItem(Object value) {
+        return false;
+    }
+
+    private static String getTimelineItemEntryId(Object item) {
+        return null;
+    }
+
+    private static String getTimelineItemClientEventInfoComponent(Object item) {
+        return null;
+    }
+
+    private static boolean isExploreTimelineTrend(Object value) {
+        return false;
+    }
+
+    private static boolean isExploreTrendAi(Object trend) {
+        return false;
+    }
+
+    private static String getModuleHeaderText(Object header) {
+        return null;
+    }
+
+    private static boolean isTimelineLabel(Object value) {
+        return false;
+    }
+
+    private static String getTimelineLabelHeader(Object label) {
+        return null;
+    }
+
+    private static boolean isTimelineCursor(Object value) {
+        return false;
+    }
+
+    private static boolean isTimelinePivot(Object value) {
         return false;
     }
 
@@ -1616,27 +2120,51 @@ private static Object filterTimelineItems(
         private final Object item;
         private final boolean remove;
         private final boolean verifiedAuthorFiltered;
+        private final int removalReason;
 
-        private FilterResult(Object item, boolean remove, boolean verifiedAuthorFiltered) {
+        private FilterResult(
+                Object item,
+                boolean remove,
+                boolean verifiedAuthorFiltered,
+                int removalReason
+        ) {
             this.item = item;
             this.remove = remove;
             this.verifiedAuthorFiltered = verifiedAuthorFiltered;
+            this.removalReason = removalReason;
         }
 
         private static FilterResult keep(Object item) {
-            return new FilterResult(item, false, false);
+            return new FilterResult(item, false, false, REMOVAL_NONE);
         }
 
         private static FilterResult replace(Object item) {
-            return new FilterResult(item, false, false);
+            return new FilterResult(item, false, false, REMOVAL_NONE);
         }
 
         private static FilterResult remove() {
-            return new FilterResult(null, true, false);
+            return new FilterResult(null, true, false, REMOVAL_OTHER);
         }
 
         private static FilterResult removeVerified() {
-            return new FilterResult(null, true, true);
+            return new FilterResult(null, true, true, REMOVAL_OTHER);
+        }
+
+        private static FilterResult removeTodaysNews() {
+            return new FilterResult(null, true, false, REMOVAL_TODAYS_NEWS);
+        }
+
+        private static FilterResult removeExplorePostsForYou() {
+            return new FilterResult(null, true, false, REMOVAL_EXPLORE_POSTS_FOR_YOU);
+        }
+
+        private static FilterResult removeWithReason(int removalReason) {
+            return new FilterResult(
+                    null,
+                    true,
+                    false,
+                    removalReason == REMOVAL_NONE ? REMOVAL_OTHER : removalReason
+            );
         }
     }
 }
