@@ -6,13 +6,23 @@ import app.crimera.patches.newx.misc.explore.injectExploreTabsFilterHook
 import app.crimera.patches.newx.misc.explore.resolveExplorePageModels
 import app.crimera.patches.newx.misc.explore.resolveExploreUnpackerHookSite
 import app.crimera.patches.newx.misc.profileheader.resolveProfileMenuItemsClearTarget
+import app.crimera.patches.newx.misc.search.ensureEntryScratchRegisters
+import app.crimera.patches.newx.misc.search.injectBlockSearchRoutesHook
 import app.crimera.patches.newx.misc.search.injectSearchTabsFilterHook
+import app.crimera.patches.newx.misc.search.resolveBlockedSearchRouteTypes
+import app.crimera.patches.newx.misc.search.resolveExploreOpenSearchEventType
+import app.crimera.patches.newx.misc.search.resolveFilteredSearchBarMethods
+import app.crimera.patches.newx.misc.search.resolveNavigatorPushImplementations
+import app.crimera.patches.newx.misc.search.resolveNavigatorPushMethod
 import app.crimera.patches.newx.misc.search.resolveRecentSearchModel
 import app.crimera.patches.newx.misc.search.resolveSearchQueryStateTarget
 import app.crimera.patches.newx.misc.search.resolveSearchTabModel
 import app.crimera.patches.newx.misc.search.resolveSearchTabsFactory
 import app.crimera.patches.newx.misc.search.resolveSearchTabsHookSite
+import app.crimera.patches.newx.misc.search.resolveSharedSearchBarMethods
+import app.crimera.patches.newx.misc.search.resolveSharedSearchIconLambda
 import app.crimera.patches.newx.misc.search.resolveTypeaheadModels
+import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.crimera.patches.newx.misc.bringbacktwitter.isLaunchRevealRenderer
 import app.crimera.patches.newx.misc.bringbacktwitter.resolveLaunchRevealRenderer
 import app.crimera.patches.newx.misc.dynamiccolor.isDefaultPaletteConstructorAdapter
@@ -4556,6 +4566,530 @@ class NewXResolverLinterTest {
         assertFailsWith<PatchException> {
             resolveExploreUnpackerHookSite(unrelatedReader, models)
         }
+    }
+
+    @Test
+    fun `hide search bar resolvers locate shared and filtered bars, prove Navigator push via dataflow, and guard low and high registers`() {
+        fun staticVoidMethod(
+            owner: String,
+            name: String,
+            params: List<String>,
+            instructions: List<String> = listOf("return-void"),
+            regs: Int = params.size + 1,
+        ): ImmutableMethod =
+            ImmutableMethod(
+                owner,
+                name,
+                params.map { ImmutableMethodParameter(it, emptySet(), null) },
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(regs).apply {
+                    instructions.forEach { addInstruction(it.toInstruction()) }
+                }.methodImplementation,
+            )
+
+        fun toStringClass(
+            type: String,
+            literals: List<String>,
+        ): ImmutableClassDef =
+            ImmutableClassDef(
+                type,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        type,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(2).apply {
+                            literals.forEach { literal ->
+                                addInstruction("const-string v0, \"$literal\"".toInstruction())
+                            }
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        // 1. Shared search bar composables in Lcom/x/ui/common/textfield/.
+        val iconLambdaType = "Lcom/x/ui/common/textfield/a;"
+        val sharedOwnerType = "Lcom/x/ui/common/textfield/b;"
+        val unrelatedTextFieldType = "Lcom/x/ui/common/textfield/c;"
+        val subpackageIconType = "Lcom/x/ui/common/textfield/sub/a;"
+
+        val iconLambdaClass =
+            ImmutableClassDef(
+                iconLambdaType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        iconLambdaType,
+                        "invoke",
+                        listOf(
+                            ImmutableMethodParameter("Ljava/lang/Object;", emptySet(), null),
+                            ImmutableMethodParameter("Ljava/lang/Object;", emptySet(), null),
+                        ),
+                        "Ljava/lang/Object;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(4).apply {
+                            addInstruction("const-string v0, \"Search\"".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val subpackageIconClass =
+            ImmutableClassDef(
+                subpackageIconType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        subpackageIconType,
+                        "invoke",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(1).apply {
+                            addInstruction("const-string v0, \"Search\"".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val sharedOwnerClass =
+            ImmutableClassDef(
+                sharedOwnerType,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        sharedOwnerType,
+                        "<clinit>",
+                        emptyList(),
+                        "V",
+                        AccessFlags.STATIC.value or AccessFlags.CONSTRUCTOR.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(1).apply {
+                            addInstruction("new-instance v0, $iconLambdaType".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    staticVoidMethod(
+                        sharedOwnerType,
+                        "a",
+                        listOf(
+                            "Landroidx/compose/foundation/text/input/r;",
+                            "Ljava/lang/String;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Lkotlin/jvm/functions/Function0;",
+                            "Z",
+                            "Landroidx/compose/runtime/Composer;",
+                            "I",
+                            "I",
+                        ),
+                    ),
+                    staticVoidMethod(
+                        sharedOwnerType,
+                        "b",
+                        listOf(
+                            "Lkotlin/jvm/functions/Function0;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Ljava/lang/String;",
+                            "Z",
+                            "Landroidx/compose/runtime/Composer;",
+                            "I",
+                            "I",
+                        ),
+                    ),
+                ),
+            )
+        val unrelatedTextFieldClass =
+            ImmutableClassDef(
+                unrelatedTextFieldType,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    staticVoidMethod(
+                        unrelatedTextFieldType,
+                        "b",
+                        listOf(
+                            "Ljava/lang/String;",
+                            "Lkotlin/jvm/functions/Function1;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Z",
+                            "Landroidx/compose/runtime/Composer;",
+                            "I",
+                        ),
+                    ),
+                ),
+            )
+
+        val resolvedIcon = resolveSharedSearchIconLambda(listOf(iconLambdaClass, subpackageIconClass))
+        assertEquals(iconLambdaType, resolvedIcon.type)
+        val sharedBars = resolveSharedSearchBarMethods(resolvedIcon, listOf(sharedOwnerClass, unrelatedTextFieldClass))
+        assertEquals(sharedOwnerType, sharedBars.ownerDescriptor)
+        assertEquals("b", sharedBars.clickableSearchBar.name)
+        assertEquals("a", sharedBars.editableSearchBar.name)
+
+        // Duplicate search icon lambda in direct package must fail closed.
+        val duplicateIconLambda =
+            ImmutableClassDef(
+                "Lcom/x/ui/common/textfield/z;",
+                iconLambdaClass.accessFlags,
+                iconLambdaClass.superclass,
+                iconLambdaClass.interfaces,
+                null,
+                emptySet(),
+                emptyList(),
+                iconLambdaClass.methods,
+            )
+        assertFailsWith<PatchException> {
+            resolveSharedSearchIconLambda(listOf(iconLambdaClass, duplicateIconLambda))
+        }
+        assertFailsWith<PatchException> {
+            resolveSharedSearchBarMethods(resolvedIcon, listOf(unrelatedTextFieldClass))
+        }
+
+        // 2. Filtered search bar composables in Lcom/x/search/result/filter/.
+        val filterOwnerType = "Lcom/x/search/result/filter/c;"
+        val filterOwnerClass =
+            ImmutableClassDef(
+                filterOwnerType,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    staticVoidMethod(
+                        filterOwnerType,
+                        "a",
+                        listOf("I", "Landroidx/compose/runtime/Composer;", "Landroidx/compose/ui/Modifier;", "Z"),
+                    ),
+                    staticVoidMethod(
+                        filterOwnerType,
+                        "b",
+                        listOf(
+                            "Ljava/util/List;",
+                            "Z",
+                            "Landroidx/compose/foundation/text/input/r;",
+                            "Ljava/lang/String;",
+                            "Lkotlin/jvm/functions/Function0;",
+                            "Lkotlin/jvm/functions/Function1;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Landroidx/compose/runtime/Composer;",
+                            "I",
+                        ),
+                    ),
+                    staticVoidMethod(
+                        filterOwnerType,
+                        "c",
+                        listOf(
+                            "Ljava/util/List;",
+                            "Ljava/lang/String;",
+                            "Z",
+                            "Lkotlin/jvm/functions/Function0;",
+                            "Lkotlin/jvm/functions/Function1;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Landroidx/compose/runtime/Composer;",
+                            "I",
+                        ),
+                    ),
+                    staticVoidMethod(
+                        filterOwnerType,
+                        "d",
+                        listOf(
+                            "I",
+                            "Landroidx/compose/runtime/Composer;",
+                            "Landroidx/compose/ui/Modifier;",
+                            "Lkotlin/jvm/functions/Function0;",
+                        ),
+                    ),
+                ),
+            )
+        val filteredBars = resolveFilteredSearchBarMethods(listOf(filterOwnerClass))
+        assertEquals(filterOwnerType, filteredBars.ownerDescriptor)
+        assertEquals("c", filteredBars.clickableSearchBar.name)
+        assertEquals("b", filteredBars.editableSearchBar.name)
+        assertFailsWith<PatchException> {
+            resolveFilteredSearchBarMethods(emptyList())
+        }
+
+        // 3. Blocked search navigation routes.
+        val searchQueryArgsType = "Lcom/x/navigation/gr;"
+        val communitiesArgsType = "Lcom/x/navigation/k3;"
+        val spacesArgsType = "Lcom/x/navigation/hs;"
+        val dmSearchArgsType = "Lcom/x/navigation/j6;"
+        val searchQueryClass = toStringClass(searchQueryArgsType, listOf("SearchQueryArgs(initialQuery=", ", searchType="))
+        val communitiesClass = toStringClass(communitiesArgsType, listOf("CommunitiesSearchArgs(initialQuery="))
+        val spacesClass = toStringClass(spacesArgsType, listOf("SpacesSearchArgs(initialQuery="))
+        val dmSearchClass = toStringClass(dmSearchArgsType, listOf("DmInboxSearchNavigationArgs"))
+
+        val allRoutes =
+            resolveBlockedSearchRouteTypes(
+                searchQueryCandidates = listOf(searchQueryClass),
+                communitiesSearchCandidates = listOf(communitiesClass),
+                spacesSearchCandidates = listOf(spacesClass),
+                dmInboxSearchCandidates = listOf(dmSearchClass),
+            )
+        assertEquals(searchQueryArgsType, allRoutes.searchQueryArgsDescriptor)
+        assertEquals(
+            listOf(searchQueryArgsType, communitiesArgsType, spacesArgsType, dmSearchArgsType),
+            allRoutes.blockedDescriptors,
+        )
+
+        // Optional secondary routes may be absent, while missing SearchQueryArgs or duplicated optionals fail closed.
+        val minimalRoutes =
+            resolveBlockedSearchRouteTypes(
+                searchQueryCandidates = listOf(searchQueryClass),
+                communitiesSearchCandidates = emptyList(),
+                spacesSearchCandidates = emptyList(),
+                dmInboxSearchCandidates = emptyList(),
+            )
+        assertEquals(listOf(searchQueryArgsType), minimalRoutes.blockedDescriptors)
+        assertFailsWith<PatchException> {
+            resolveBlockedSearchRouteTypes(emptyList(), emptyList(), emptyList(), emptyList())
+        }
+        val duplicateCommunities = toStringClass("Lcom/x/navigation/k4;", listOf("CommunitiesSearchArgs(initialQuery="))
+        assertFailsWith<PatchException> {
+            resolveBlockedSearchRouteTypes(
+                searchQueryCandidates = listOf(searchQueryClass),
+                communitiesSearchCandidates = listOf(communitiesClass, duplicateCommunities),
+                spacesSearchCandidates = emptyList(),
+                dmInboxSearchCandidates = emptyList(),
+            )
+        }
+
+        // 4. Explore OpenSearchQuery event + dataflow-proven Navigator.push + concrete implementations.
+        val openSearchEventType = "Lcom/x/explore/m;"
+        val navigatorInterfaceType = "Lcom/x/navigation/pq;"
+        val navigatorArgsType = "Lcom/x/navigation/qf;"
+        val openSearchClass = toStringClass(openSearchEventType, listOf("OpenSearchQuery"))
+        val searchResultOpenSearchClass = toStringClass("Lcom/x/search/result/n;", listOf("OpenSearchQuery"))
+        assertEquals(
+            openSearchEventType,
+            resolveExploreOpenSearchEventType(listOf(openSearchClass, searchResultOpenSearchClass)),
+        )
+
+        val exploreHandler =
+            ImmutableMethod(
+                "Lcom/x/explore/g;",
+                "g",
+                listOf(ImmutableMethodParameter("Lcom/x/explore/o;", emptySet(), null)),
+                "V",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(5).apply {
+                    addInstruction("sget-object v2, $openSearchEventType->a:$openSearchEventType".toInstruction())
+                    addInstruction("new-instance v1, $searchQueryArgsType".toInstruction())
+                    addInstruction("const/4 v3, 0x0".toInstruction())
+                    addInstruction("invoke-interface {v0, v1, v3}, $navigatorInterfaceType->h(${navigatorArgsType}Z)V".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        val navPush = resolveNavigatorPushMethod(listOf(exploreHandler), openSearchEventType, searchQueryArgsType)
+        assertEquals(navigatorInterfaceType, navPush.definingClass)
+        assertEquals("h", navPush.name)
+        assertEquals(listOf(navigatorArgsType, "Z"), navPush.parameterTypes.map(CharSequence::toString))
+
+        // Overwriting the SearchQueryArgs register before invoke-interface must fail closed.
+        val brokenDataflowHandler =
+            ImmutableMethod(
+                "Lcom/x/explore/g;",
+                "g",
+                listOf(ImmutableMethodParameter("Lcom/x/explore/o;", emptySet(), null)),
+                "V",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(5).apply {
+                    addInstruction("sget-object v2, $openSearchEventType->a:$openSearchEventType".toInstruction())
+                    addInstruction("new-instance v1, $searchQueryArgsType".toInstruction())
+                    addInstruction("const/4 v1, 0x0".toInstruction())
+                    addInstruction("const/4 v3, 0x0".toInstruction())
+                    addInstruction("invoke-interface {v0, v1, v3}, $navigatorInterfaceType->h(${navigatorArgsType}Z)V".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        assertFailsWith<PatchException> {
+            resolveNavigatorPushMethod(listOf(brokenDataflowHandler), openSearchEventType, searchQueryArgsType)
+        }
+
+        // Direct bridge/synthetic implementation + indirect subinterface implementation.
+        val subInterfaceType = "Lcom/x/navigation/sub;"
+        val subInterface =
+            ImmutableClassDef(
+                subInterfaceType,
+                AccessFlags.PUBLIC.value or AccessFlags.INTERFACE.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                listOf(navigatorInterfaceType),
+                null,
+                emptySet(),
+                emptyList(),
+                emptyList(),
+            )
+        val bridgeNavigatorImpl =
+            ImmutableClassDef(
+                "Lcom/x/android/main/db;",
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                listOf(navigatorInterfaceType),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        "Lcom/x/android/main/db;",
+                        "h",
+                        listOf(
+                            ImmutableMethodParameter(navigatorArgsType, emptySet(), null),
+                            ImmutableMethodParameter("Z", emptySet(), null),
+                        ),
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value or AccessFlags.BRIDGE.value or AccessFlags.SYNTHETIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("invoke-virtual {v1}, Ljava/lang/Object;->getClass()Ljava/lang/Class;".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val indirectNavigatorImpl =
+            ImmutableClassDef(
+                "Lcom/x/main/tabs/q;",
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                listOf(subInterfaceType),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        "Lcom/x/main/tabs/q;",
+                        "h",
+                        listOf(
+                            ImmutableMethodParameter(navigatorArgsType, emptySet(), null),
+                            ImmutableMethodParameter("Z", emptySet(), null),
+                        ),
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(19).apply {
+                            addInstruction("invoke-virtual/range {v17 .. v17}, Ljava/lang/Object;->getClass()Ljava/lang/Class;".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val navLookup = mapOf(subInterfaceType to subInterface)
+        val resolvedImpls =
+            resolveNavigatorPushImplementations(
+                candidateClasses = listOf(subInterface, bridgeNavigatorImpl, indirectNavigatorImpl),
+                navigatorPush = navPush,
+                classByType = navLookup::get,
+            )
+        assertEquals(2, resolvedImpls.size)
+        assertFailsWith<PatchException> {
+            resolveNavigatorPushImplementations(listOf(subInterface), navPush, navLookup::get)
+        }
+
+        // 5a. Hook injection on zero-local method (regs=3 -> expands to 5, checks p1=v3 with 4-bit scratch).
+        val mutableBridgeClass = MutableClass(bridgeNavigatorImpl)
+        val expandedBridgePush =
+            mutableBridgeClass.ensureEntryScratchRegisters(
+                mutableBridgeClass.methods.first(),
+                2,
+            )
+        assertEquals(5, expandedBridgePush.implementation!!.registerCount)
+        injectBlockSearchRoutesHook(
+            method = expandedBridgePush,
+            settingId = "newx.search.hide_search_bar",
+            argsDescriptor = navigatorArgsType,
+            blockedRouteDescriptors = allRoutes.blockedDescriptors,
+        )
+        val bridgeInsns = expandedBridgePush.instructions.toList()
+        val bridgeInstanceOfs = bridgeInsns.filter { it.opcode == Opcode.INSTANCE_OF }
+        assertEquals(4, bridgeInstanceOfs.size)
+        bridgeInstanceOfs.forEach { insn ->
+            val twoReg = insn as TwoRegisterInstruction
+            assertTrue(twoReg.registerA in 0..15)
+            assertEquals(3, twoReg.registerB)
+        }
+        assertTrue(
+            bridgeInsns.any { insn ->
+                insn.opcode == Opcode.CONST_STRING &&
+                    (insn as? ReferenceInstruction)?.reference?.let { (it as? StringReference)?.string } ==
+                    "newx.search.hide_search_bar"
+            },
+        )
+        assertTrue(
+            bridgeInsns.any { insn ->
+                insn.opcode == Opcode.INVOKE_STATIC &&
+                    (insn as? ReferenceInstruction)?.reference?.toString() ==
+                    "Lapp/morphe/extension/crimera/settings/SettingsRegistry;->getBooleanOrDefault(Ljava/lang/String;)Z"
+            },
+        )
+
+        // 5b. Hook injection on high-register method (regs=19, p0=16, p1=17 -> moves v17 into 4-bit scratch).
+        val mutableHighClass = MutableClass(indirectNavigatorImpl)
+        val highPush =
+            mutableHighClass.ensureEntryScratchRegisters(
+                mutableHighClass.methods.first(),
+                2,
+            )
+        assertEquals(19, highPush.implementation!!.registerCount)
+        injectBlockSearchRoutesHook(
+            method = highPush,
+            settingId = "newx.search.hide_search_bar",
+            argsDescriptor = navigatorArgsType,
+            blockedRouteDescriptors = listOf(searchQueryArgsType),
+        )
+        val highInsns = highPush.instructions.toList()
+        assertEquals(Opcode.MOVE_OBJECT_FROM16, highInsns[0].opcode)
+        val highCopy = highInsns[0] as TwoRegisterInstruction
+        assertTrue(highCopy.registerA in 0..15)
+        assertEquals(17, highCopy.registerB)
+        val highInstanceOf = highInsns.first { it.opcode == Opcode.INSTANCE_OF } as TwoRegisterInstruction
+        assertTrue(highInstanceOf.registerA in 0..15)
+        assertEquals(highCopy.registerA, highInstanceOf.registerB)
     }
 
     private fun lint(source: String): List<ResolverLinter.Finding> =
