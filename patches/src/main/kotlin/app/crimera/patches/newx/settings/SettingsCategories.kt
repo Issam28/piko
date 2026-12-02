@@ -141,6 +141,15 @@ internal object Groups {
             order = 350,
         )
 
+    val SEARCH =
+        SettingsGroupMetadata(
+            id = "newx.content.search",
+            titleResourceName = "piko_newx_group_search_title",
+            summaryResourceName = "piko_newx_group_search_summary",
+            iconResourceName = "ic_vector_search_stroke",
+            order = 400,
+        )
+
     val DEBUG_TOOLS =
         SettingsGroupMetadata(
             id = "newx.advanced.debug_tools",

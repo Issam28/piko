@@ -2,6 +2,13 @@ package app.crimera.tools.newx
 
 import app.crimera.patches.newx.misc.bringbacktwitter.hasObjectAndIntParameterShape
 import app.crimera.patches.newx.misc.profileheader.resolveProfileMenuItemsClearTarget
+import app.crimera.patches.newx.misc.search.injectSearchTabsFilterHook
+import app.crimera.patches.newx.misc.search.resolveRecentSearchModel
+import app.crimera.patches.newx.misc.search.resolveSearchQueryStateTarget
+import app.crimera.patches.newx.misc.search.resolveSearchTabModel
+import app.crimera.patches.newx.misc.search.resolveSearchTabsFactory
+import app.crimera.patches.newx.misc.search.resolveSearchTabsHookSite
+import app.crimera.patches.newx.misc.search.resolveTypeaheadModels
 import app.crimera.patches.newx.misc.bringbacktwitter.isLaunchRevealRenderer
 import app.crimera.patches.newx.misc.bringbacktwitter.resolveLaunchRevealRenderer
 import app.crimera.patches.newx.misc.dynamiccolor.isDefaultPaletteConstructorAdapter
@@ -3773,6 +3780,373 @@ class NewXResolverLinterTest {
 
         assertFailsWith<PatchException> {
             resolveProfileMenuItemsClearTarget(ctor(nullCheckGrok = true), grokField, searchField)
+        }
+    }
+
+    @Test
+    fun `search tabs resolver proves persistent list factory, merge hook relocation, and enum completeness`() {
+        val enumType = "Lcom/x/models/search/SearchTypeFixture;"
+        val tabType = "Lcom/x/search/result/SearchTabFixture;"
+        val componentType = "Lcom/x/search/result/ComponentFixture;"
+        val listType = "Lkotlinx/collections/immutable/implementations/immutableList/Fixture;"
+        val factoryOwner = "Lcom/x/factory/Fixture;"
+
+        fun enumClass(missingLists: Boolean): ImmutableClassDef {
+            val names = if (missingLists) listOf("Top", "Latest", "People", "Media") else listOf("Top", "Latest", "People", "Media", "Lists")
+            return ImmutableClassDef(
+                enumType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value or AccessFlags.ENUM.value,
+                "Ljava/lang/Enum;",
+                emptyList(),
+                null,
+                emptySet(),
+                names.map { name ->
+                    ImmutableField(enumType, name, enumType, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet())
+                },
+                emptyList(),
+            )
+        }
+
+        val tabClass =
+            ImmutableClassDef(
+                tabType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(tabType, "a", enumType, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(tabType, "b", "I", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        tabType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"SearchTab(searchType=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $tabType->a:$enumType".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \", titleResId=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget v2, v2, $tabType->b:I".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v2".toInstruction())
+                            addInstruction("return-object v2".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val validModel = resolveSearchTabModel(listOf(tabClass)) { type -> enumClass(false).takeIf { it.type == type } }
+        assertEquals(enumType, validModel.searchTypeDescriptor)
+        assertEquals("a", validModel.searchTypeField.name)
+
+        assertFailsWith<PatchException> {
+            resolveSearchTabModel(listOf(tabClass)) { type -> enumClass(true).takeIf { it.type == type } }
+        }
+
+        val initMethod =
+            ImmutableMethod(
+                componentType,
+                "<init>",
+                emptyList(),
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(4).apply {
+                    addInstruction("filled-new-array {v0, v1}, [$tabType".toInstruction())
+                    addInstruction("move-result-object v0".toInstruction())
+                    addInstruction("invoke-static {v0}, $factoryOwner->build([Ljava/lang/Object;)$listType".toInstruction())
+                    addInstruction("move-result-object v0".toInstruction())
+                    addInstruction("iput-object v0, v3, $componentType->tabs:$listType".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        val buildPagesMethod =
+            ImmutableMethod(
+                componentType,
+                "buildPages",
+                listOf(ImmutableMethodParameter(enumType, emptySet(), null)),
+                "Ljava/lang/Object;",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(6).apply {
+                    addInstruction("iget-object v2, v4, $componentType->tabs:$listType".toInstruction())
+                    addInstruction(BuilderInstruction21t(Opcode.IF_EQZ, 5, getLabel("merge")))
+                    addInstruction("invoke-virtual {v2}, $listType->filter()$listType".toInstruction())
+                    addInstruction("move-result-object v2".toInstruction())
+                    addLabel("merge")
+                    addInstruction("invoke-interface {v2}, Ljava/util/List;->iterator()Ljava/util/Iterator;".toInstruction())
+                    addInstruction("move-result-object v0".toInstruction())
+                    addInstruction("invoke-interface {v0}, Ljava/util/Iterator;->next()Ljava/lang/Object;".toInstruction())
+                    addInstruction("move-result-object v1".toInstruction())
+                    addInstruction("check-cast v1, $tabType".toInstruction())
+                    addInstruction("iget-object v1, v1, $tabType->a:$enumType".toInstruction())
+                    addInstruction("const-string v3, \"SearchPages_\"".toInstruction())
+                    addInstruction("return-object v2".toInstruction())
+                }.methodImplementation,
+            )
+        val componentClass =
+            ImmutableClassDef(
+                componentType,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(ImmutableField(componentType, "tabs", listType, AccessFlags.PUBLIC.value, null, emptySet(), emptySet())),
+                listOf(initMethod, buildPagesMethod),
+            )
+
+        val factory = resolveSearchTabsFactory(componentClass, tabType)
+        assertEquals("build", factory.factory.name)
+        assertEquals("tabs", factory.tabsField.name)
+
+        val hookSite = resolveSearchTabsHookSite(buildPagesMethod, tabType, validModel.searchTypeField, factory.tabsField)
+        assertEquals(4, hookSite.iteratorIndex)
+        assertEquals(2, hookSite.tabsRegister)
+
+        val mutableBuildPages = MutableMethod(buildPagesMethod)
+        injectSearchTabsFilterHook(mutableBuildPages, hookSite, factory.factory)
+        val branchTargetIndex =
+            (mutableBuildPages.instructions[1] as BuilderOffsetInstruction).target.location.index
+        assertEquals(
+            4,
+            branchTargetIndex,
+            "relocateBranchTargets must route the unfiltered branch into the injected filter hook",
+        )
+        assertEquals(Opcode.INVOKE_STATIC, mutableBuildPages.instructions[4].opcode)
+        assertEquals(Opcode.INVOKE_INTERFACE, mutableBuildPages.instructions[8].opcode)
+    }
+
+    @Test
+    fun `search suggestions resolvers prove outlined recent formatter, typeahead hierarchy, and query state hook`() {
+        val baseType = "Lcom/x/models/search/TypeaheadBase;"
+        val userType = "Lcom/x/models/search/TypeaheadUser;"
+        val suggestionType = "Lcom/x/models/search/TypeaheadSuggestion;"
+        val cashtagType = "Lcom/x/models/search/TypeaheadCashtag;"
+        val recentType = "Lcom/x/models/search/RecentFixture;"
+        val formatterType = "Lcom/x/models/search/FormatterFixture;"
+        val stateType = "Lcom/x/search/query/StateFixture;"
+
+        fun toStringClass(type: String, superType: String, strings: List<String>): ImmutableClassDef =
+            ImmutableClassDef(
+                type,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                superType,
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        type,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(2).apply {
+                            strings.forEach { addInstruction("const-string v0, \"$it\"".toInstruction()) }
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val abstractBase =
+            ImmutableClassDef(baseType, AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, "Ljava/lang/Object;", emptyList(), null, emptySet(), emptyList(), emptyList())
+        val concreteBase =
+            ImmutableClassDef(baseType, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", emptyList(), null, emptySet(), emptyList(), emptyList())
+        val suggestionCls = toStringClass(suggestionType, baseType, listOf("Suggestion(text=", ", displayString="))
+        val userCls = toStringClass(userType, baseType, listOf("User(user="))
+        val unrelatedUserCls = toStringClass("Lcom/x/other/User;", "Ljava/lang/Object;", listOf("User(user="))
+        val cashtagCls = toStringClass(cashtagType, baseType, listOf("Cashtag(cashtag="))
+
+        val typeaheads =
+            resolveTypeaheadModels(
+                suggestionCandidates = listOf(suggestionCls),
+                userCandidates = listOf(unrelatedUserCls, userCls),
+                cashtagCandidates = listOf(cashtagCls),
+                classByType = { type -> abstractBase.takeIf { it.type == type } },
+            )
+        assertEquals(userType, typeaheads.userDescriptor)
+        assertEquals(suggestionType, typeaheads.suggestionDescriptor)
+        assertEquals(cashtagType, typeaheads.cashtagDescriptor)
+
+        assertFailsWith<PatchException> {
+            resolveTypeaheadModels(
+                suggestionCandidates = listOf(suggestionCls),
+                userCandidates = listOf(userCls),
+                cashtagCandidates = listOf(cashtagCls),
+                classByType = { type -> concreteBase.takeIf { it.type == type } },
+            )
+        }
+
+        // Outlined formatter with non-sequential parameter order (matches R8 s5.m in 12.48.0).
+        val formatterClass =
+            ImmutableClassDef(
+                formatterType,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        formatterType,
+                        "fmt",
+                        listOf("Ljava/lang/String;", "Ljava/util/List;", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/util/List;")
+                            .map { ImmutableMethodParameter(it, emptySet(), null) },
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v1".toInstruction())
+                            addInstruction("return-object v1".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val recentClass =
+            ImmutableClassDef(
+                recentType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(recentType, "u", "Ljava/util/List;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(recentType, "q", "Ljava/util/List;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        recentType,
+                        "<init>",
+                        listOf("Ljava/util/List;", "Ljava/util/List;").map { ImmutableMethodParameter(it, emptySet(), null) },
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("invoke-direct {v0}, Ljava/lang/Object;-><init>()V".toInstruction())
+                            addInstruction("iput-object v1, v0, $recentType->u:Ljava/util/List;".toInstruction())
+                            addInstruction("iput-object v2, v0, $recentType->q:Ljava/util/List;".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    ImmutableMethod(
+                        recentType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(5).apply {
+                            addInstruction("const-string v0, \", queries=\"".toInstruction())
+                            addInstruction("const-string v1, \")\"".toInstruction())
+                            addInstruction("const-string v2, \"RecentSearchData(users=\"".toInstruction())
+                            addInstruction("iget-object v3, v4, $recentType->u:Ljava/util/List;".toInstruction())
+                            addInstruction("iget-object v4, v4, $recentType->q:Ljava/util/List;".toInstruction())
+                            addInstruction("invoke-static {v2, v3, v0, v1, v4}, $formatterType->fmt(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v4".toInstruction())
+                            addInstruction("return-object v4".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val recentModel = resolveRecentSearchModel(listOf(recentClass)) { type -> formatterClass.takeIf { it.type == type } }
+        assertEquals("u", recentModel.usersField.name)
+        assertEquals("q", recentModel.queriesField.name)
+        assertTrue(recentModel.usersFirst)
+
+        fun stateClass(clobberTypeaheadReg: Boolean): ImmutableClassDef =
+            ImmutableClassDef(
+                stateType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(stateType, "c", "Ljava/util/List;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                    ImmutableField(stateType, "d", recentType, AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        stateType,
+                        "<init>",
+                        listOf("Ljava/lang/String;", "Ljava/util/List;", recentType).map { ImmutableMethodParameter(it, emptySet(), null) },
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(4).apply {
+                            addInstruction("invoke-direct {v0}, Ljava/lang/Object;-><init>()V".toInstruction())
+                            if (clobberTypeaheadReg) addInstruction("const/4 v2, 0x0".toInstruction())
+                            addInstruction("iput-object v2, v0, $stateType->c:Ljava/util/List;".toInstruction())
+                            addInstruction("iput-object v3, v0, $stateType->d:$recentType".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    ImmutableMethod(
+                        stateType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"SearchQueryState(query=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("const-string v1, \", typeaheads=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget-object v1, v2, $stateType->c:Ljava/util/List;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \", recentSearchData=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget-object v1, v2, $stateType->d:$recentType".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v2".toInstruction())
+                            addInstruction("return-object v2".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val target = resolveSearchQueryStateTarget(listOf(stateClass(false)), recentType)
+        assertEquals(1, target.insertionIndex)
+        assertEquals(2, target.typeaheadsRegister)
+        assertEquals(3, target.recentSearchRegister)
+
+        assertFailsWith<PatchException> {
+            resolveSearchQueryStateTarget(listOf(stateClass(true)), recentType)
         }
     }
 

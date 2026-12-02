@@ -521,4 +521,21 @@
 
     <string name="piko_newx_hide_profile_header_actions_title">Hide profile Grok and search buttons</string>
     <string name="piko_newx_hide_profile_header_actions_summary">Removes the Grok and search icons from the top right of profile pages, keeping only the 3-dot menu</string>
+
+    <string name="piko_newx_group_search_title">Search</string>
+    <string name="piko_newx_group_search_summary">Customize search tabs and suggestions</string>
+    <string name="piko_newx_search_tabs_title">Search tabs to hide</string>
+    <string name="piko_newx_search_tabs_summary">Choose which tabs to hide on the search results screen</string>
+    <string name="piko_newx_search_tab_top">Top</string>
+    <string name="piko_newx_search_tab_latest">Latest</string>
+    <string name="piko_newx_search_tab_people">People</string>
+    <string name="piko_newx_search_tab_media">Media</string>
+    <string name="piko_newx_search_tab_lists">Lists</string>
+    <string name="piko_newx_search_suggestions_title">Search suggestions to hide</string>
+    <string name="piko_newx_search_suggestions_summary">Choose which suggestion types to hide on the search screen</string>
+    <string name="piko_newx_search_suggestion_users">Users</string>
+    <string name="piko_newx_search_suggestion_topics">Topics &amp; queries</string>
+    <string name="piko_newx_search_suggestion_cashtags">Cashtags</string>
+    <string name="piko_newx_search_suggestion_recent_users">Recent users</string>
+    <string name="piko_newx_search_suggestion_recent_queries">Recent searches</string>
 </resources>
