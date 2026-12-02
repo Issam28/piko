@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-02T11:44:00",
-  "description": "## [3.12.0-dev.8](https://github.com/Issam28/piko/commit/ee3ac7fe36f7086de1ac4a32540075fee8cf5555) (2026-12-02)\n\n### ✨ New Features\n\n* **Twitter:** Add support for X 12.48.0-prod.01 across all 51 NewX patches ([ee3ac7fe](https://github.com/Issam28/piko/commit/ee3ac7fe36f7086de1ac4a32540075fee8cf5555))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.8/patches-3.12.0-dev.8.mpp",
-  "version": "3.12.0-dev.8"
+  "created_at": "2026-12-02T12:14:30",
+  "description": "## [3.12.0-dev.9](https://github.com/Issam28/piko/commit/cdac9e8d) (2026-12-02)\n\n### ✨ New Features\n\n* **Twitter:** Add `NewX: Hide profile header actions` patch to hide the Grok and search icons at the top right of profile pages, keeping only the 3-dot overflow menu ([cdac9e8d](https://github.com/Issam28/piko/commit/cdac9e8d))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.9/patches-3.12.0-dev.9.mpp",
+  "version": "3.12.0-dev.9"
 }
