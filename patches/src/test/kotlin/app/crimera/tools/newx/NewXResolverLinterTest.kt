@@ -1,6 +1,10 @@
 package app.crimera.tools.newx
 
 import app.crimera.patches.newx.misc.bringbacktwitter.hasObjectAndIntParameterShape
+import app.crimera.patches.newx.misc.explore.PageBodyFieldSlot
+import app.crimera.patches.newx.misc.explore.injectExploreTabsFilterHook
+import app.crimera.patches.newx.misc.explore.resolveExplorePageModels
+import app.crimera.patches.newx.misc.explore.resolveExploreUnpackerHookSite
 import app.crimera.patches.newx.misc.profileheader.resolveProfileMenuItemsClearTarget
 import app.crimera.patches.newx.misc.search.injectSearchTabsFilterHook
 import app.crimera.patches.newx.misc.search.resolveRecentSearchModel
@@ -4147,6 +4151,410 @@ class NewXResolverLinterTest {
 
         assertFailsWith<PatchException> {
             resolveSearchQueryStateTarget(listOf(stateClass(true)), recentType)
+        }
+    }
+
+    @Test
+    fun `explore tabs resolvers handle outlined toString helpers and keep unpacker null guard intact`() {
+        val dataType = "Lfixture/ExploreData;"
+        val explorePageType = "Lfixture/ExplorePage;"
+        val urpFragmentType = "Lfixture/UrpFragment;"
+        val pageBodyType = "Lfixture/PageBody;"
+        val onTimelineType = "Lfixture/OnTimeline;"
+        val onSegmentedType = "Lfixture/OnSegmented;"
+        val timelineType = "Lfixture/UrpTimeline;"
+        val scribeConfigType = "Lfixture/ScribeConfig;"
+        val helperType = "Lfixture/ToStringHelpers;"
+
+        val helperClass =
+            ImmutableClassDef(
+                helperType,
+                AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    // Mirrors Lads_mobile_sdk/c9;->o(String, String, ArrayList)String (permuted order: 0, 2, 1).
+                    ImmutableMethod(
+                        helperType,
+                        "fmtList",
+                        listOf("Ljava/lang/String;", "Ljava/lang/String;", "Ljava/util/ArrayList;")
+                            .map { ImmutableMethodParameter(it, emptySet(), null) },
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(4).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v1".toInstruction())
+                            addInstruction("return-object v1".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    // Mirrors Lads_mobile_sdk/o8;->v(String, String, String, String, String)StringBuilder.
+                    ImmutableMethod(
+                        helperType,
+                        "fmtBuilder",
+                        List(5) { ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null) },
+                        "Ljava/lang/StringBuilder;",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    // Mirrors Lads_mobile_sdk/w2;->h(String, String, String, String, String)String.
+                    ImmutableMethod(
+                        helperType,
+                        "fmtFive",
+                        List(5) { ImmutableMethodParameter("Ljava/lang/String;", emptySet(), null) },
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v3}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v5}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v1".toInstruction())
+                            addInstruction("return-object v1".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        fun singleFieldClass(
+            type: String,
+            fieldName: String,
+            fieldType: String,
+            label: String,
+            outlinedList: Boolean = false,
+        ): ImmutableClassDef =
+            ImmutableClassDef(
+                type,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(type, fieldName, fieldType, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        type,
+                        "<init>",
+                        listOf(ImmutableMethodParameter(fieldType, emptySet(), null)),
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(2).apply {
+                            addInstruction("invoke-direct {v0}, Ljava/lang/Object;-><init>()V".toInstruction())
+                            addInstruction("iput-object v1, v0, $type->$fieldName:$fieldType".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    ImmutableMethod(
+                        type,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            if (outlinedList) {
+                                addInstruction("const-string v0, \"$label\"".toInstruction())
+                                addInstruction("const-string v1, \")\"".toInstruction())
+                                addInstruction("iget-object v2, v2, $type->$fieldName:$fieldType".toInstruction())
+                                addInstruction("invoke-static {v0, v1, v2}, $helperType->fmtList(Ljava/lang/String;Ljava/lang/String;Ljava/util/ArrayList;)Ljava/lang/String;".toInstruction())
+                                addInstruction("move-result-object v2".toInstruction())
+                                addInstruction("return-object v2".toInstruction())
+                            } else {
+                                addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                                addInstruction("const-string v1, \"$label\"".toInstruction())
+                                addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                                addInstruction("iget-object v2, v2, $type->$fieldName:$fieldType".toInstruction())
+                                addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                                addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                                addInstruction("move-result-object v2".toInstruction())
+                                addInstruction("return-object v2".toInstruction())
+                            }
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val dataClass = singleFieldClass(dataType, "a", explorePageType, "Data(explore_page=")
+        val explorePageClass = singleFieldClass(explorePageType, "a", urpFragmentType, "Explore_page(urpPageFragment=")
+        val urpFragmentClass = singleFieldClass(urpFragmentType, "a", pageBodyType, "UrpPageFragment(page_body=")
+        val onSegmentedClass =
+            singleFieldClass(onSegmentedType, "a", "Ljava/util/ArrayList;", "OnSegmentedTimelines(timelines=", outlinedList = true)
+
+        // Intentionally use a non-default constructor parameter order to verify dynamic slot mapping.
+        val pageBodyClass =
+            ImmutableClassDef(
+                pageBodyType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(pageBodyType, "a", "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(pageBodyType, "b", onTimelineType, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(pageBodyType, "c", onSegmentedType, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        pageBodyType,
+                        "<init>",
+                        listOf(onSegmentedType, "Ljava/lang/String;", onTimelineType).map { ImmutableMethodParameter(it, emptySet(), null) },
+                        "V",
+                        AccessFlags.PUBLIC.value or AccessFlags.CONSTRUCTOR.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(4).apply {
+                            addInstruction("invoke-direct {v0}, Ljava/lang/Object;-><init>()V".toInstruction())
+                            addInstruction("iput-object v1, v0, $pageBodyType->c:$onSegmentedType".toInstruction())
+                            addInstruction("iput-object v2, v0, $pageBodyType->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("iput-object v3, v0, $pageBodyType->b:$onTimelineType".toInstruction())
+                            addInstruction("return-void".toInstruction())
+                        }.methodImplementation,
+                    ),
+                    ImmutableMethod(
+                        pageBodyType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"Page_body(__typename=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $pageBodyType->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \", onTimeline=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget-object v1, v2, $pageBodyType->b:$onTimelineType".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \", onSegmentedTimelines=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget-object v2, v2, $pageBodyType->c:$onSegmentedType".toInstruction())
+                            addInstruction("invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v2".toInstruction())
+                            addInstruction("return-object v2".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val timelineClass =
+            ImmutableClassDef(
+                timelineType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(timelineType, "a", "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(timelineType, "b", "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(timelineType, "e", scribeConfigType, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        timelineType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(6).apply {
+                            addInstruction("const-string v0, \", label_text=\"".toInstruction())
+                            addInstruction("const-string v1, \", label_icon=\"".toInstruction())
+                            addInstruction("const-string v2, \"Timeline(id=\"".toInstruction())
+                            addInstruction("iget-object v3, v5, $timelineType->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("iget-object v4, v5, $timelineType->b:Ljava/lang/String;".toInstruction())
+                            addInstruction("invoke-static {v2, v3, v0, v4, v1}, $helperType->fmtBuilder(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("const-string v1, \", timeline=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \", scribe_config=\"".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("iget-object v1, v5, $timelineType->e:$scribeConfigType".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v5".toInstruction())
+                            addInstruction("return-object v5".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val scribeConfigClass =
+            ImmutableClassDef(
+                scribeConfigType,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(scribeConfigType, "a", "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(scribeConfigType, "b", "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(
+                    ImmutableMethod(
+                        scribeConfigType,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(5).apply {
+                            addInstruction("const-string v0, \", section=\"".toInstruction())
+                            addInstruction("const-string v1, \")\"".toInstruction())
+                            addInstruction("const-string v2, \"Scribe_config(page=\"".toInstruction())
+                            addInstruction("iget-object v3, v4, $scribeConfigType->a:Ljava/lang/String;".toInstruction())
+                            addInstruction("iget-object v4, v4, $scribeConfigType->b:Ljava/lang/String;".toInstruction())
+                            addInstruction("invoke-static {v2, v3, v0, v4, v1}, $helperType->fmtFive(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v4".toInstruction())
+                            addInstruction("return-object v4".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+
+        val classesByType =
+            listOf(
+                helperClass,
+                dataClass,
+                explorePageClass,
+                urpFragmentClass,
+                pageBodyClass,
+                onSegmentedClass,
+                timelineClass,
+                scribeConfigClass,
+            ).associateBy { it.type }
+
+        val models =
+            resolveExplorePageModels(
+                exploreDataCandidates = listOf(dataClass),
+                timelineCandidates = listOf(timelineClass),
+                classByType = classesByType::get,
+            )
+        assertEquals("a", models.explorePageField.name)
+        assertEquals("a", models.urpPageFragmentField.name)
+        assertEquals("a", models.pageBodyField.name)
+        assertEquals("a", models.pageBodyTypenameField.name)
+        assertEquals("b", models.pageBodyOnTimelineField.name)
+        assertEquals("c", models.pageBodyOnSegmentedTimelinesField.name)
+        assertEquals(
+            listOf(
+                PageBodyFieldSlot.ON_SEGMENTED_TIMELINES,
+                PageBodyFieldSlot.TYPENAME,
+                PageBodyFieldSlot.ON_TIMELINE,
+            ),
+            models.pageBodyConstructorOrder,
+        )
+        assertEquals("a", models.segmentedTimelinesField.name)
+        assertEquals("a", models.timelineIdField.name)
+        assertEquals("e", models.timelineScribeConfigField.name)
+        assertEquals("b", models.scribeConfigSectionField.name)
+
+        // Duplicate ExploreQuery.Data candidate must fail closed.
+        assertFailsWith<PatchException> {
+            resolveExplorePageModels(
+                exploreDataCandidates = listOf(dataClass, dataClass),
+                timelineCandidates = listOf(timelineClass),
+                classByType = classesByType::get,
+            )
+        }
+
+        // Unpacker hook site: verify dataflow from explorePageField -> urpPageFragmentField and null guard preservation.
+        val unpackerMethod =
+            ImmutableMethod(
+                "Lfixture/ExploreUnpacker;",
+                "invoke",
+                listOf(ImmutableMethodParameter("Ljava/lang/Object;", emptySet(), null)),
+                "Ljava/lang/Object;",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(4).apply {
+                    addInstruction("const/4 v1, 0x0".toInstruction())
+                    addInstruction("check-cast v3, $dataType".toInstruction())
+                    addInstruction("iget-object v0, v3, $dataType->a:$explorePageType".toInstruction())
+                    addInstruction(BuilderInstruction21t(Opcode.IF_EQZ, 0, getLabel("done")))
+                    addInstruction("iget-object v1, v0, $explorePageType->a:$urpFragmentType".toInstruction())
+                    addLabel("done")
+                    addInstruction("return-object v1".toInstruction())
+                }.methodImplementation,
+            )
+
+        val hookSite = resolveExploreUnpackerHookSite(unpackerMethod, models)
+        assertEquals(5, hookSite.insertionIndex)
+        assertEquals(1, hookSite.fragmentRegister)
+
+        val mutableUnpacker = MutableMethod(unpackerMethod)
+        injectExploreTabsFilterHook(mutableUnpacker, hookSite, models.urpPageFragmentDescriptor)
+        val patchedInstructions = mutableUnpacker.instructions.toList()
+        val nullGuard = patchedInstructions[3] as BuilderOffsetInstruction
+        assertEquals(Opcode.RETURN_OBJECT, nullGuard.target.location.instruction?.opcode)
+        assertTrue(
+            patchedInstructions.any { instruction ->
+                instruction.opcode == Opcode.INVOKE_STATIC &&
+                    (instruction as? ReferenceInstruction)?.reference?.toString() ==
+                    "Lapp/morphe/extension/newx/misc/ExploreTabFilter;->filterExplorePage(Ljava/lang/Object;)Ljava/lang/Object;"
+            },
+        )
+        assertTrue(
+            patchedInstructions.any { instruction ->
+                instruction.opcode == Opcode.CHECK_CAST &&
+                    (instruction as? ReferenceInstruction)?.reference?.toString() == urpFragmentType
+            },
+        )
+
+        // Reading urpPageFragment without an explorePageField producer must fail closed.
+        val unrelatedReader =
+            ImmutableMethod(
+                "Lfixture/UnrelatedReader;",
+                "invoke",
+                listOf(ImmutableMethodParameter(explorePageType, emptySet(), null)),
+                "Ljava/lang/Object;",
+                AccessFlags.PUBLIC.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(2).apply {
+                    addInstruction("iget-object v0, v1, $explorePageType->a:$urpFragmentType".toInstruction())
+                    addInstruction("return-object v0".toInstruction())
+                }.methodImplementation,
+            )
+        assertFailsWith<PatchException> {
+            resolveExploreUnpackerHookSite(unrelatedReader, models)
         }
     }
 

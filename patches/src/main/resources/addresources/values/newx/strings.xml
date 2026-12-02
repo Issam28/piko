@@ -538,4 +538,13 @@
     <string name="piko_newx_search_suggestion_cashtags">Cashtags</string>
     <string name="piko_newx_search_suggestion_recent_users">Recent users</string>
     <string name="piko_newx_search_suggestion_recent_queries">Recent searches</string>
+
+    <string name="piko_newx_explore_tabs_title">Explore tabs to hide</string>
+    <string name="piko_newx_explore_tabs_summary">Choose which tabs to hide on the Explore screen</string>
+    <string name="piko_newx_explore_tab_for_you">For You</string>
+    <string name="piko_newx_explore_tab_trending">Trending</string>
+    <string name="piko_newx_explore_tab_news">News</string>
+    <string name="piko_newx_explore_tab_sports">Sports</string>
+    <string name="piko_newx_explore_tab_entertainment">Entertainment</string>
+    <string name="piko_newx_explore_tab_fun">Fun</string>
 </resources>
