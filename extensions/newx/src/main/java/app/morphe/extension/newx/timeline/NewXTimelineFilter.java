@@ -249,6 +249,25 @@ public final class NewXTimelineFilter {
         );
     }
 
+    /**
+     * Returns {@code true} when bottom pagination should be suppressed for the given
+     * {@code TimelineType}. On Explore ({@code EXPLORE_FOR_YOU}), hiding "Posts for you" removes
+     * the infinite feed below the top trends, so continuing to bottom-page would repeatedly fetch
+     * and discard pages while keeping the bottom loading spinner visible.
+     */
+    public static boolean shouldDisableBottomPaging(Object timelineType) {
+        boolean hideExplorePostsForYou = readBooleanSetting(
+                HIDE_EXPLORE_POSTS_FOR_YOU_SETTING,
+                false
+        );
+        return shouldDisableBottomPaging(timelineType, hideExplorePostsForYou);
+    }
+
+    static boolean shouldDisableBottomPaging(Object timelineType, boolean hideExplorePostsForYou) {
+        return hideExplorePostsForYou
+                && TIMELINE_TYPE_EXPLORE_FOR_YOU.equals(extractTimelineTypeName(timelineType));
+    }
+
     private static boolean readBooleanSetting(String key, boolean defaultValue) {
         if (!SettingsRegistry.isRegistered(key)) return defaultValue;
         try {

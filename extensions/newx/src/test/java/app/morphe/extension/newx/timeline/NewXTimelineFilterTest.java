@@ -1,6 +1,7 @@
 package app.morphe.extension.newx.timeline;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -1390,6 +1391,18 @@ public class NewXTimelineFilterTest {
                 memo
         );
         assertTrue(((List<?>) explorePage2).isEmpty());
+    }
+
+    @Test
+    public void shouldDisableBottomPagingOnlyForExploreForYouWhenHidePostsForYouEnabled() {
+        assertTrue(NewXTimelineFilter.shouldDisableBottomPaging(TimelineType.EXPLORE_FOR_YOU, true));
+        assertTrue(NewXTimelineFilter.shouldDisableBottomPaging("EXPLORE_FOR_YOU", true));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(TimelineType.EXPLORE_FOR_YOU, false));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(TimelineType.GENERIC, true));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(TimelineType.FOR_YOU, true));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(TimelineType.FOLLOWING, true));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(null, true));
+        assertFalse(NewXTimelineFilter.shouldDisableBottomPaging(new Object(), true));
     }
 
     private static FakeTrend trend(String entryId) {

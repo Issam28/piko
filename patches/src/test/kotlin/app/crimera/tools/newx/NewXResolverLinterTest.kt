@@ -39,8 +39,14 @@ import app.crimera.patches.newx.models.isInlineActionKindModelConstructor
 import app.crimera.patches.newx.models.ResolvedNewXInlineActionModels
 import app.crimera.patches.newx.models.resolveInlineActionKindLayoutMethod
 import app.crimera.patches.newx.misc.drawer.parseItemBranches
+import app.crimera.patches.newx.timeline.injectBottomPagingCollectorCutoffHook
+import app.crimera.patches.newx.timeline.injectBottomPagingEventGuardHook
+import app.crimera.patches.newx.timeline.resolveBottomPagingCollectorSite
+import app.crimera.patches.newx.timeline.resolveBottomPagingRepositoryAccess
+import app.crimera.patches.newx.timeline.resolveBottomPagingStateCopyMethod
 import app.crimera.patches.newx.timeline.resolveExploreTimelineModels
 import app.crimera.patches.newx.timeline.resolveTimelineSuccessConstructorParameters
+import app.crimera.patches.newx.timeline.resolveTimelineTypeDescriptor
 import app.crimera.patches.newx.timeline.resolveSpacesBarItemsStateFlowUpdate
 import app.crimera.patches.newx.misc.inlineactions.resolveInlineActionKindRenderCall
 import app.crimera.patches.newx.misc.inlineactions.resolveInlineIconSizeHook
@@ -5506,6 +5512,290 @@ class NewXResolverLinterTest {
                 urtCursorClass = urtCursorClass,
                 urtPivotClass = urtPivotClass,
                 classByType = classMap::get,
+            )
+        }
+    }
+
+    @Test
+    fun `explore bottom paging cutoff resolves repository, Triple unpack site, and injects safe high-register hooks`() {
+        val timelineTypeDesc = "Lcom/x/models/timelines/v;"
+        val repoDesc = "Lcom/x/repositories/urt/r2;"
+        val componentDesc = "Lcom/x/urt/paging/bottom/h;"
+        val stateDesc = "Lcom/x/urt/paging/bottom/m;"
+        val backoffDesc = "Lcom/x/urt/paging/bottom/l;"
+        val collectorDesc = "Lcom/x/urt/paging/bottom/c;"
+        val eventDesc = "Lcom/x/urt/paging/f;"
+        val successDesc = "Lcom/x/urt/Success;"
+
+        val successClass =
+            ImmutableClassDef(
+                successDesc,
+                AccessFlags.PUBLIC.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(ImmutableField(successDesc, "a", timelineTypeDesc, AccessFlags.PUBLIC.value, null, emptySet(), emptySet())),
+                listOf(
+                    ImmutableMethod(
+                        successDesc,
+                        "toString",
+                        emptyList(),
+                        "Ljava/lang/String;",
+                        AccessFlags.PUBLIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(3).apply {
+                            addInstruction("new-instance v0, Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("const-string v1, \"Success(timelineType=\"".toInstruction())
+                            addInstruction("invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V".toInstruction())
+                            addInstruction("iget-object v1, v2, $successDesc->a:$timelineTypeDesc".toInstruction())
+                            addInstruction("invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;".toInstruction())
+                            addInstruction("invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;".toInstruction())
+                            addInstruction("move-result-object v0".toInstruction())
+                            addInstruction("return-object v0".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        assertEquals(timelineTypeDesc, resolveTimelineTypeDescriptor(successClass))
+
+        val repoInterface =
+            ImmutableClassDef(
+                repoDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.INTERFACE.value or AccessFlags.ABSTRACT.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(repoDesc, "b", emptyList(), timelineTypeDesc, AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null),
+                    ImmutableMethod(repoDesc, "r", emptyList(), "Ljava/lang/String;", AccessFlags.PUBLIC.value or AccessFlags.ABSTRACT.value, emptySet(), emptySet(), null),
+                ),
+            )
+        val componentClass =
+            ImmutableClassDef(
+                componentDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(componentDesc, "b", repoDesc, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                    ImmutableField(componentDesc, "p", "Ljava/lang/String;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                ),
+                emptyList(),
+            )
+        val backoffEnum =
+            ImmutableClassDef(
+                backoffDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value or AccessFlags.ENUM.value,
+                "Ljava/lang/Enum;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(backoffDesc, "None", backoffDesc, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value or AccessFlags.FINAL.value or AccessFlags.ENUM.value, null, emptySet(), emptySet()),
+                    ImmutableField(backoffDesc, "FailureBackoff", backoffDesc, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value or AccessFlags.FINAL.value or AccessFlags.ENUM.value, null, emptySet(), emptySet()),
+                    ImmutableField(backoffDesc, "EmptyPageWait", backoffDesc, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value or AccessFlags.FINAL.value or AccessFlags.ENUM.value, null, emptySet(), emptySet()),
+                ),
+                emptyList(),
+            )
+        val stateClass =
+            ImmutableClassDef(
+                stateDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                emptyList(),
+                listOf(
+                    ImmutableMethod(
+                        stateDesc,
+                        "g",
+                        listOf(
+                            ImmutableMethodParameter(stateDesc, emptySet(), null),
+                            ImmutableMethodParameter("Z", emptySet(), null),
+                            ImmutableMethodParameter("I", emptySet(), null),
+                        ),
+                        stateDesc,
+                        AccessFlags.PUBLIC.value or AccessFlags.STATIC.value,
+                        emptySet(),
+                        emptySet(),
+                        MethodImplementationBuilder(4).apply {
+                            addInstruction("return-object v1".toInstruction())
+                        }.methodImplementation,
+                    ),
+                ),
+            )
+        val copyMethod = resolveBottomPagingStateCopyMethod(stateClass)
+        assertEquals("g", copyMethod.name)
+
+        val classMap =
+            mapOf(
+                repoDesc to repoInterface,
+                backoffDesc to backoffEnum,
+            )
+        val repoAccess = resolveBottomPagingRepositoryAccess(componentClass, timelineTypeDesc, classMap::get)
+        assertEquals("b", repoAccess.repositoryField.name)
+        assertEquals("b", repoAccess.getTimelineTypeMethod.name)
+        assertTrue(repoAccess.isInterfaceCall)
+
+        // Fail closed when repository field is missing.
+        val emptyComponent =
+            ImmutableClassDef(componentDesc, AccessFlags.PUBLIC.value, "Ljava/lang/Object;", emptyList(), null, emptySet(), emptyList(), emptyList())
+        assertFailsWith<PatchException> {
+            resolveBottomPagingRepositoryAccess(emptyComponent, timelineTypeDesc, classMap::get)
+        }
+
+        // High-register collector invokeSuspend matching 12.48.0 (p0 = v18 >= 16, live v0/v1/v2/v4/v6/v11, dead v5).
+        val collectorMethod =
+            ImmutableMethod(
+                collectorDesc,
+                "invokeSuspend",
+                listOf(ImmutableMethodParameter("Ljava/lang/Object;", emptySet(), null)),
+                "Ljava/lang/Object;",
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(20).apply {
+                    addInstruction("move-object/from16 v0, v18".toInstruction())
+                    addInstruction("const/4 v2, 0x0".toInstruction())
+                    addInstruction("const/4 v6, 0x0".toInstruction())
+                    addInstruction("iget-object v1, v0, $collectorDesc->v:$componentDesc".toInstruction())
+                    addInstruction("iget-object v0, v0, $collectorDesc->u:Ljava/lang/Object;".toInstruction())
+                    addInstruction("check-cast v0, Lkotlin/Triple;".toInstruction())
+                    addInstruction("iget-object v4, v0, Lkotlin/Triple;->a:Ljava/lang/Object;".toInstruction())
+                    addInstruction("check-cast v4, Ljava/util/List;".toInstruction())
+                    addInstruction("iget-object v5, v0, Lkotlin/Triple;->b:Ljava/lang/Object;".toInstruction())
+                    addInstruction("check-cast v5, Ljava/lang/Boolean;".toInstruction())
+                    addInstruction("invoke-virtual {v5}, Ljava/lang/Boolean;->booleanValue()Z".toInstruction())
+                    addInstruction("move-result v11".toInstruction())
+                    addInstruction("iget-object v0, v0, Lkotlin/Triple;->c:Ljava/lang/Object;".toInstruction())
+                    addInstruction("check-cast v0, $backoffDesc".toInstruction())
+                    // Index 14: post-unpack body using v4, v11, v0, v1, v2, v6; overwriting v5 immediately.
+                    addInstruction("move-object v5, v4".toInstruction())
+                    addInstruction(BuilderInstruction21t(Opcode.IF_EQZ, 11, getLabel("done")))
+                    addInstruction("sget-object v7, $backoffDesc->None:$backoffDesc".toInstruction())
+                    addInstruction(BuilderInstruction22t(Opcode.IF_EQ, 0, 7, getLabel("done")))
+                    addLabel("done")
+                    addInstruction("return-object v6".toInstruction())
+                }.methodImplementation,
+            )
+        val collectorClass =
+            ImmutableClassDef(
+                collectorDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                "Ljava/lang/Object;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(
+                    ImmutableField(collectorDesc, "u", "Ljava/lang/Object;", AccessFlags.PUBLIC.value, null, emptySet(), emptySet()),
+                    ImmutableField(collectorDesc, "v", componentDesc, AccessFlags.PUBLIC.value or AccessFlags.FINAL.value, null, emptySet(), emptySet()),
+                ),
+                listOf(collectorMethod),
+            )
+
+        val collectorSite =
+            resolveBottomPagingCollectorSite(
+                collectorClass = collectorClass,
+                invokeSuspendMethod = collectorMethod,
+                componentDescriptor = componentDesc,
+                classByType = classMap::get,
+            )
+        assertEquals("v", collectorSite.componentField.name)
+        assertEquals(14, collectorSite.insertionIndex)
+        assertEquals(4, collectorSite.itemsRegister)
+        assertEquals(11, collectorSite.terminatedRegister)
+        assertEquals(0, collectorSite.backoffRegister)
+        assertEquals("None", collectorSite.backoffNoneField.name)
+
+        // Inject collector cutoff hook into a MutableMethod and verify high-register move + live preservation.
+        val mutableCollector = MutableMethod(collectorMethod)
+        injectBottomPagingCollectorCutoffHook(
+            method = mutableCollector,
+            collectorDescriptor = collectorDesc,
+            collectorSite = collectorSite,
+            repositoryAccess = repoAccess,
+        )
+        val collectorInsns = mutableCollector.instructions.toList()
+        assertTrue(collectorInsns.any { it.opcode == Opcode.MOVE_OBJECT_FROM16 })
+        assertTrue(
+            collectorInsns.any { insn ->
+                insn.opcode == Opcode.INVOKE_STATIC &&
+                    (insn as? ReferenceInstruction)?.reference.toString() ==
+                    "Lapp/morphe/extension/newx/timeline/NewXTimelineFilter;->shouldDisableBottomPaging(Ljava/lang/Object;)Z"
+            },
+        )
+        assertTrue(
+            collectorInsns.any { insn ->
+                insn.opcode == Opcode.INVOKE_STATIC &&
+                    (insn as? ReferenceInstruction)?.reference.toString() ==
+                    "Ljava/util/Collections;->emptyList()Ljava/util/List;"
+            },
+        )
+        assertTrue(
+            collectorInsns.any { insn ->
+                insn.opcode == Opcode.SGET_OBJECT &&
+                    (insn as? OneRegisterInstruction)?.registerA == 0 &&
+                    ((insn as? ReferenceInstruction)?.reference as? FieldReference)?.name == "None"
+            },
+        )
+
+        // Inject event guard hook into a high-register event handler (p0 = v17 >= 16).
+        val eventHandlerMethod =
+            ImmutableMethod(
+                componentDesc,
+                "b",
+                listOf(ImmutableMethodParameter(eventDesc, emptySet(), null)),
+                "V",
+                AccessFlags.PUBLIC.value or AccessFlags.FINAL.value,
+                emptySet(),
+                emptySet(),
+                MethodImplementationBuilder(19).apply {
+                    addInstruction("move-object/from16 v0, v17".toInstruction())
+                    addInstruction("move-object/from16 v1, v18".toInstruction())
+                    addInstruction("return-void".toInstruction())
+                }.methodImplementation,
+            )
+        val mutableEventHandler = MutableMethod(eventHandlerMethod)
+        injectBottomPagingEventGuardHook(
+            method = mutableEventHandler,
+            componentDescriptor = componentDesc,
+            repositoryAccess = repoAccess,
+        )
+        val guardInsns = mutableEventHandler.instructions.toList()
+        assertEquals(Opcode.MOVE_OBJECT_FROM16, guardInsns[0].opcode)
+        assertEquals(Opcode.IGET_OBJECT, guardInsns[1].opcode)
+        assertEquals(Opcode.INVOKE_INTERFACE, guardInsns[2].opcode)
+        assertEquals(Opcode.MOVE_RESULT_OBJECT, guardInsns[3].opcode)
+        assertEquals(Opcode.INVOKE_STATIC, guardInsns[4].opcode)
+        assertEquals(Opcode.MOVE_RESULT, guardInsns[5].opcode)
+        assertEquals(Opcode.IF_EQZ, guardInsns[6].opcode)
+        assertEquals(Opcode.RETURN_VOID, guardInsns[7].opcode)
+
+        // Fail closed when BackoffState enum is missing required constants.
+        val brokenEnum =
+            ImmutableClassDef(
+                backoffDesc,
+                AccessFlags.PUBLIC.value or AccessFlags.ENUM.value,
+                "Ljava/lang/Enum;",
+                emptyList(),
+                null,
+                emptySet(),
+                listOf(ImmutableField(backoffDesc, "None", backoffDesc, AccessFlags.PUBLIC.value or AccessFlags.STATIC.value, null, emptySet(), emptySet())),
+                emptyList(),
+            )
+        assertFailsWith<PatchException> {
+            resolveBottomPagingCollectorSite(
+                collectorClass = collectorClass,
+                invokeSuspendMethod = collectorMethod,
+                componentDescriptor = componentDesc,
+                classByType = mapOf(backoffDesc to brokenEnum)::get,
             )
         }
     }
