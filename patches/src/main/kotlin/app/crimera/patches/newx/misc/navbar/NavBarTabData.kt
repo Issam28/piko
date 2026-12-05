@@ -384,7 +384,8 @@ private val MERGED_LAMBDA_CONSTRUCTOR_PARAMETERS =
 
 internal fun resolveNavBarItemContent(tabData: NewXNavBarTabData): NavBarItemContentTarget {
     // The content class calls the item renderer, so both are found from the renderer calls.
-    // 12.48 inserted a Compose Color (`J`) tint parameter before `Composer`.
+    // 12.48 inserted a Compose Color (`J`) tint parameter before `Composer`; 12.49 inserted a `Z`
+    // flag before the tab-data value.
     val rendererCalls =
         listOf(
             Fingerprint(
@@ -407,6 +408,22 @@ internal fun resolveNavBarItemContent(tabData: NewXNavBarTabData): NavBarItemCon
                         parameters = listOf(
                             ICONS_DESCRIPTOR_PREFIX,
                             STRING_DESCRIPTOR,
+                            tabData.tabDataValueType,
+                            "J",
+                            COMPOSER_DESCRIPTOR,
+                            "I",
+                        ),
+                        returnType = "V",
+                    ),
+                ),
+            ).matchAllOrNull().orEmpty(),
+            Fingerprint(
+                filters = listOf(
+                    methodCall(
+                        parameters = listOf(
+                            ICONS_DESCRIPTOR_PREFIX,
+                            STRING_DESCRIPTOR,
+                            "Z",
                             tabData.tabDataValueType,
                             "J",
                             COMPOSER_DESCRIPTOR,
@@ -571,8 +588,16 @@ private fun MutableMethod.resolveDirectNavBarContent(
         throw PatchException("NewX direct navigation bar renderer is not an invoke: $call")
     }
     val callRegisters = call.registersUsed
-    if (callRegisters.size < 3) {
-        throw PatchException("NewX direct navigation bar renderer passes ${callRegisters.size} registers, expected 3+")
+    val rendererParams = renderer.parameterTypes.map(CharSequence::toString)
+    val tabDataParamIndex = requireExactlyOne(
+        "NewX direct navigation bar renderer tab-data parameter in $renderer",
+        rendererParams.indices.filter { rendererParams[it] == tabData.tabDataValueType },
+    )
+    val tabDataSlot = rendererParams.take(tabDataParamIndex).sumOf { if (it == "J" || it == "D") 2 else 1 }
+    if (callRegisters.size <= maxOf(2, tabDataSlot)) {
+        throw PatchException(
+            "NewX direct navigation bar renderer passes ${callRegisters.size} registers, expected slot $tabDataSlot",
+        )
     }
     val parameterDescriptors = parameterTypes.map(CharSequence::toString)
     val parameterRegisters = parameterDescriptors
@@ -631,7 +656,7 @@ private fun MutableMethod.resolveDirectNavBarContent(
         rendererCallIndex = rendererIndex,
         iconRegister = callRegisters[0],
         labelRegister = callRegisters[1],
-        tabDataValueRegister = callRegisters[2],
+        tabDataValueRegister = callRegisters[tabDataSlot],
         navigationRegister = navigationRegister,
         tabIconFields = iconMapper.resolveReturnedTabIcons(tabData.navigationType, iconType),
     )

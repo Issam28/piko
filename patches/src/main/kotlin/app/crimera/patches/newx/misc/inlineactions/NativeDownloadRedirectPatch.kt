@@ -473,15 +473,28 @@ private fun resolveVideoTabPost(
     nativeDispatchIndex: Int,
 ): HandlerPostSource {
     val handlerClass = mutableClassDefBy(method.definingClass)
-    val tuple = resolveVideoTabPostTuple(
-        method = method,
-        handlerFields = handlerClass.fields,
-        postDescriptor = postDescriptor,
-        postResultField = postResultField,
-        watermarkedDispatch = watermarkedDispatch,
-        watermarkedDispatchIndex = watermarkedDispatchIndex,
-        classFor = { type -> classDefByOrNull(type) },
-    )
+    val tuple =
+        if (method.parameterTypes.size == 2) {
+            resolveDelegatedVideoTabPostTuple(
+                method = method,
+                handlerClass = handlerClass,
+                postDescriptor = postDescriptor,
+                postResultField = postResultField,
+                watermarkedDispatch = watermarkedDispatch,
+                watermarkedDispatchIndex = watermarkedDispatchIndex,
+                classFor = { type -> classDefByOrNull(type) },
+            )
+        } else {
+            resolveVideoTabPostTuple(
+                method = method,
+                handlerFields = handlerClass.fields,
+                postDescriptor = postDescriptor,
+                postResultField = postResultField,
+                watermarkedDispatch = watermarkedDispatch,
+                watermarkedDispatchIndex = watermarkedDispatchIndex,
+                classFor = { type -> classDefByOrNull(type) },
+            )
+        }
     val postAccessor = mutableClassDefBy(tuple.containerField.type).resolveFieldAccessor(
         tuple.postField,
         "video-tab timeline post",
@@ -599,6 +612,144 @@ internal fun resolveVideoTabPostTuple(
     return requireExactlyOne(
         "NewX video-tab post source on watermarked download path in $method",
         candidatePaths,
+    )
+}
+
+/**
+ * 12.49 extracted the video-tab download body into a `(MediaEntity, CanonicalPost) -> Unit` helper.
+ * Prove that its second parameter feeds the watermarked download metadata call and that its unique
+ * caller on the component derives that argument from the component's `ProgressEvent` field.
+ */
+private fun resolveDelegatedVideoTabPostTuple(
+    method: Method,
+    handlerClass: ClassDef,
+    postDescriptor: String,
+    postResultField: FieldReference,
+    watermarkedDispatch: MethodReference,
+    watermarkedDispatchIndex: Int,
+    classFor: (String) -> ClassDef?,
+): ResolvedVideoTabPostTuple {
+    val instructions = method.implementation?.instructions?.toList()
+        ?: throw PatchException("NewX video-tab download helper has no implementation: $method")
+    if (AccessFlags.STATIC.isSet(method.accessFlags) || method.parameterTypes.size != 2) {
+        throw PatchException("Unexpected NewX delegated video-tab download helper shape: $method")
+    }
+    if (method.implementation?.tryBlocks?.isNotEmpty() == true) {
+        throw PatchException("NewX delegated video-tab proof does not model try blocks in $method")
+    }
+    val canonicalPostType = method.parameterTypes[1].toString()
+    val postParameterRegister = method.p0Register + 2
+    val dispatchParameters = watermarkedDispatch.parameterTypes.map(CharSequence::toString)
+    val payloadType = dispatchParameters.getOrNull(2)
+        ?: throw PatchException("NewX watermarked dispatch has no payload parameter: $watermarkedDispatch")
+    val payloadRegister = instructions[watermarkedDispatchIndex].registersUsed.getOrNull(3)
+        ?: throw PatchException("NewX watermarked dispatch has no payload register in $method")
+
+    requireExactlyOne(
+        "NewX delegated video-tab metadata call in $method",
+        instructions.mapIndexedNotNull { index, instruction ->
+            if (index >= watermarkedDispatchIndex) return@mapIndexedNotNull null
+            val reference = instruction.getReference<MethodReference>() ?: return@mapIndexedNotNull null
+            val arguments = instruction.registersUsed
+            if (reference.returnType != payloadType ||
+                reference.parameterTypes.size <= 1 ||
+                arguments.size != reference.parameterTypes.size ||
+                reference.parameterTypes[1].toString() != canonicalPostType
+            ) {
+                return@mapIndexedNotNull null
+            }
+            val result = instructions.getOrNull(index + 1) as? OneRegisterInstruction ?: return@mapIndexedNotNull null
+            if (instructions[index + 1].opcode != Opcode.MOVE_RESULT_OBJECT) return@mapIndexedNotNull null
+            index.takeIf {
+                method.provesParameterValue(index, arguments[1], postParameterRegister) &&
+                    method.provesValueFromInstruction(index + 1, result.registerA, watermarkedDispatchIndex, payloadRegister)
+            }
+        },
+    )
+
+    val callerSites = handlerClass.methods.flatMap { candidate ->
+        if (candidate.toString() == method.toString()) return@flatMap emptyList()
+        val callerCode = candidate.implementation?.instructions?.toList() ?: return@flatMap emptyList()
+        callerCode.mapIndexedNotNull { callIndex, instruction ->
+            if (instruction.opcode !in INVOKE_OPCODES) return@mapIndexedNotNull null
+            if (instruction.getReference<MethodReference>()?.toString() != method.toString()) {
+                return@mapIndexedNotNull null
+            }
+            (candidate to callIndex).takeIf {
+                val args = instruction.registersUsed
+                args.size == 3 && candidate.provesParameterValue(callIndex, args[0], candidate.p0Register)
+            }
+        }
+    }
+    val (caller, delegateCallIndex) = requireExactlyOne(
+        "NewX video-tab download helper caller in ${handlerClass.type}",
+        callerSites,
+    )
+    val callerCode = caller.implementation!!.instructions.toList()
+    val branchTargets = callerCode.branchTargetIndices()
+    val postArgRegister = callerCode[delegateCallIndex].registersUsed[2]
+    val instanceFields = handlerClass.fields.filter { field -> !AccessFlags.STATIC.isSet(field.accessFlags) }
+
+    val candidateTuples = buildList {
+        for ((readIndex, instruction) in callerCode.withIndex()) {
+            if (readIndex >= delegateCallIndex || instruction.opcode != Opcode.IGET_OBJECT) continue
+            val containerField = instruction.getReference<FieldReference>() ?: continue
+            if (instanceFields.none { it.toString() == containerField.toString() }) continue
+            val read = instruction as? TwoRegisterInstruction ?: continue
+            if (!caller.provesParameterValue(readIndex, read.registerB, caller.p0Register)) continue
+            val wrapperClass = classFor(containerField.type) ?: continue
+            val wrapperToString = requireAtMostOne(
+                "ProgressEvent formatter in ${containerField.type}",
+                wrapperClass.methods.filter { candidate ->
+                    candidate.name == "toString" && candidate.parameterTypes.isEmpty() &&
+                        candidate.returnType == STRING_DESCRIPTOR &&
+                        candidate.implementation?.instructions?.any { insn ->
+                            insn.getReference<StringReference>()?.string == "ProgressEvent(event="
+                        } == true &&
+                        candidate.implementation?.instructions?.any { insn ->
+                            insn.getReference<StringReference>()?.string == ", post="
+                        } == true
+                },
+            ) ?: continue
+            val wrapperPostField = wrapperToString.fieldForToStringLabel(", post=")
+            if (wrapperPostField.type != postDescriptor) continue
+            val canonicalAccessors = wrapperClass.methods.filter { candidate ->
+                isCanonicalPostAccessor(candidate, wrapperPostField, postResultField, canonicalPostType)
+            }
+            val containerReg = read.registerA
+            for (guardIndex in (readIndex + 1 until delegateCallIndex)) {
+                val guard = callerCode[guardIndex] as? OneRegisterInstruction ?: continue
+                if (callerCode[guardIndex].opcode != Opcode.IF_EQZ) continue
+                val nullTarget = branchTargets[guardIndex] ?: continue
+                if (nullTarget <= guardIndex || nullTarget > delegateCallIndex) continue
+                if (!callerCode.valueReachesRegister(readIndex, containerReg, guardIndex, guard.registerA)) continue
+                val gotoIndex = nullTarget - 1
+                if (gotoIndex <= guardIndex || callerCode[gotoIndex].opcode !in GOTO_OPCODES ||
+                    branchTargets[gotoIndex] != delegateCallIndex
+                ) {
+                    continue
+                }
+                val accessorMatch = (guardIndex + 1 until gotoIndex).any { callIndex ->
+                    val call = callerCode[callIndex]
+                    if (call.opcode !in INVOKE_OPCODES) return@any false
+                    val ref = call.getReference<MethodReference>() ?: return@any false
+                    val receiver = call.registersUsed.singleOrNull() ?: return@any false
+                    val resultIndex = callIndex + 1
+                    val result = callerCode.getOrNull(resultIndex) as? OneRegisterInstruction ?: return@any false
+                    callerCode[resultIndex].opcode == Opcode.MOVE_RESULT_OBJECT &&
+                        canonicalAccessors.any { it.toString() == ref.toString() } &&
+                        callerCode.valueReachesRegister(readIndex, containerReg, callIndex, receiver) &&
+                        callerCode.valueReachesRegister(resultIndex, result.registerA, gotoIndex, postArgRegister)
+                }
+                if (accessorMatch) {
+                    add(ResolvedVideoTabPostTuple(containerField, wrapperPostField))
+                }
+            }
+        }
+    }
+    return requireExactlyOne(
+        "NewX delegated video-tab post source in $caller",
+        candidateTuples.distinct(),
     )
 }
 

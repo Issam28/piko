@@ -4,6 +4,7 @@ import app.crimera.patches.common.ApkScoped
 import app.crimera.patches.common.OBJECT_MOVE_OPCODES
 import app.crimera.patches.common.destinationRegisterOrNull
 import app.crimera.patches.newx.misc.extension.newXInitHook
+import app.crimera.patches.newx.misc.inlineactions.argumentRegister
 import app.crimera.patches.newx.misc.inlineactions.provesParameterValue
 import app.crimera.patches.newx.misc.inlineactions.normalControlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.provesValueFromInstructionOnSourcePaths
@@ -470,7 +471,7 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
 
     val iconFields = contributions.associateWith { resolveIconField(it.iconResourceName, iconType) }
 
-    fun app.crimera.bytecode.Block.emitIconRewrites() {
+    fun app.crimera.bytecode.Block.emitIconRewrites(targetIconRegister: Int = iconResultRegister) {
         // The icon checks share the reserved byte register; if-eqz and move-result both encode it.
         contributions.forEachIndexed { index, contribution ->
             if (index > 0) label(iconContinuationLabel(index))
@@ -487,7 +488,7 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
                     Target.Local(iconContinuationLabel(index + 1))
                 },
             )
-            sget(iconResultRegister, iconFields.getValue(contribution))
+            sget(targetIconRegister, iconFields.getValue(contribution))
         }
     }
 
@@ -506,8 +507,8 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
         }
     } else {
         val lastIconAssignmentIndex = afterLookup.maxOf(IconAssignment::index)
-        val sheetRowCallIndex =
-            requireExactlyOne(
+        val constructorCallIndex =
+            requireAtMostOne(
                 label = "NewX post-options sheet row constructor call",
                 candidates =
                     renderer.method.instructions.withIndex().mapNotNull { (index, instruction) ->
@@ -524,15 +525,58 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
                         }
                     },
             )
+        // 12.49 renders the row directly via a static XDS Compose helper after moving the icon
+        // register into the range invoke slot; rewrite that proven icon argument register there.
+        val (sheetRowCallIndex, targetIconRegister) =
+            if (constructorCallIndex != null) {
+                constructorCallIndex to iconResultRegister
+            } else {
+                requireExactlyOne(
+                    label = "NewX post-options Compose row call",
+                    candidates =
+                        renderer.method.instructions.withIndex().mapNotNull { (index, instruction) ->
+                            if (index <= lastIconAssignmentIndex) return@mapNotNull null
+                            if (instruction.opcode !in setOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)) {
+                                return@mapNotNull null
+                            }
+                            val reference = instruction.getReference<MethodReference>() ?: return@mapNotNull null
+                            val parameters = reference.parameterTypes.map(CharSequence::toString)
+                            if (reference.returnType != "V" ||
+                                STRING_DESCRIPTOR !in parameters ||
+                                "Landroidx/compose/runtime/Composer;" !in parameters
+                            ) {
+                                return@mapNotNull null
+                            }
+                            val iconParamIndex =
+                                requireAtMostOne(
+                                    label = "NewX post-options Compose row icon parameter in $reference",
+                                    candidates = parameters.indices.filter { parameters[it] == iconType },
+                                ) ?: return@mapNotNull null
+                            val iconArgRegister =
+                                instruction.argumentRegister(reference, iconParamIndex) ?: return@mapNotNull null
+                            if (iconArgRegister !in 0..255) return@mapNotNull null
+                            val iconFlowsToCall =
+                                afterLookup.all { assignment ->
+                                    renderer.method.provesValueFromInstructionOnSourcePaths(
+                                        assignment.index,
+                                        iconResultRegister,
+                                        index,
+                                        iconArgRegister,
+                                    )
+                                }
+                            (index to iconArgRegister).takeIf { iconFlowsToCall }
+                        },
+                )
+            }
         // Insert the icon hook first so the label hook index stays valid.
         renderer.method.insertHook(
             index = sheetRowCallIndex,
             excludedRegisters =
                 (renderer.method.instructions[sheetRowCallIndex].registersUsed +
-                    listOf(actionRegister, iconResultRegister)).distinct(),
+                    listOf(actionRegister, targetIconRegister)).distinct(),
             relocateBranchTargets = true,
         ) {
-            emitIconRewrites()
+            emitIconRewrites(targetIconRegister)
         }
         renderer.method.insertHook(
             index = labelHookIndex,

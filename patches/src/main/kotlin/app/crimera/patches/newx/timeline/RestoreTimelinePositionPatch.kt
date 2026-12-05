@@ -13,8 +13,10 @@ import app.crimera.bytecode.fieldReference
 import app.crimera.bytecode.insertHook
 import app.crimera.bytecode.methodReference
 import app.crimera.patches.common.isAssignableTo
+import app.crimera.patches.common.requireAtMostOne
 import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.common.scopedMatchAll
+import app.crimera.patches.common.scopedMatchAllOrNull
 import app.crimera.patches.newx.misc.inlineactions.controlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.normalControlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.reachableIndicesFrom
@@ -1171,7 +1173,7 @@ val restoreTimelinePositionPatch =
             }
 
             val resumePositionMatch =
-                requireExactlyOne(
+                requireAtMostOne(
                     "NewX TimelineResumePosition class",
                     Fingerprint(
                         definingClass = "Lcom/x/urt/",
@@ -1179,8 +1181,138 @@ val restoreTimelinePositionPatch =
                         parameters = emptyList(),
                         returnType = STRING_DESCRIPTOR,
                         strings = listOf("TimelineResumePosition(entryId="),
-                    ).scopedMatchAll(),
+                    ).scopedMatchAllOrNull().orEmpty(),
                 )
+            if (resumePositionMatch == null) {
+                // 12.49 removed TimelineResumePosition and visible-rows capture from SaveScrollPosition.
+                // Fail closed if the save event still carries a List field or if the component overrides
+                // an additional post-load holder method, so a renamed resume class cannot slip through.
+                val eventHolderLoad =
+                    requireExactlyOne(
+                        "NewX save event holder load",
+                        saveMethod.instructions.withIndex().filter { indexedInstruction ->
+                            if (indexedInstruction.index >= mapPutIndex ||
+                                indexedInstruction.value.opcode != Opcode.IGET_OBJECT
+                            ) {
+                                return@filter false
+                            }
+                            val field = indexedInstruction.value.getReference<FieldReference>() ?: return@filter false
+                            val registers = indexedInstruction.value as? TwoRegisterInstruction ?: return@filter false
+                            field.type == holderDescriptor &&
+                                registers.registerA == saveHolderRegister
+                        },
+                    )
+                val eventType =
+                    eventHolderLoad.value.getReference<FieldReference>()?.definingClass
+                        ?: throw PatchException("NewX save event holder load has no field reference")
+                val eventListFields =
+                    mutableClassDefBy(eventType).fields.filter { field ->
+                        !AccessFlags.STATIC.isSet(field.accessFlags) &&
+                            isAssignableTo(field.type, LIST_DESCRIPTOR)
+                    }
+                if (eventListFields.isNotEmpty()) {
+                    throw PatchException(
+                        "NewX TimelineResumePosition was not found, but save event $eventType still has list fields: " +
+                            eventListFields.joinToString(),
+                    )
+                }
+                val otherHolderMethods =
+                    componentClass.methods.filter { method ->
+                        !AccessFlags.STATIC.isSet(method.accessFlags) &&
+                            method.parameterTypes.isEmpty() &&
+                            method.returnType == holderDescriptor &&
+                            method.name != getterMethod.name
+                    }
+                if (otherHolderMethods.isNotEmpty()) {
+                    throw PatchException(
+                        "NewX TimelineResumePosition was not found, but $componentDescriptor still has extra holder methods: " +
+                            otherHolderMethods.joinToString(),
+                    )
+                }
+                val resultOpcode = saveMethod.instructions.getOrNull(mapPutIndex + 1)?.opcode
+                if (resultOpcode != null && resultOpcode in MOVE_RESULT_OPCODES) {
+                    throw PatchException("NewX timeline-position map write has result handling; the skip target would drop it")
+                }
+                val layoutPolicyGateCandidates =
+                    saveMethod.instructions.withIndex().filter { indexedInstruction ->
+                        if (indexedInstruction.value.opcode != Opcode.IGET_BOOLEAN) return@filter false
+                        val field = indexedInstruction.value.getReference<FieldReference>() ?: return@filter false
+                        field.type == "Z" &&
+                            field.definingClass.startsWith("Landroidx/compose/foundation/layout/") &&
+                            saveMethod.instructions.getOrNull(indexedInstruction.index + 1)?.opcode == Opcode.IF_EQZ
+                    }
+                val layoutPolicyGateIndex =
+                    requireExactlyOne(
+                        "NewX Ranked Following save-policy gate",
+                        layoutPolicyGateCandidates,
+                    ).index
+                // Raw smali replacement: neutralize the Ranked Following save-policy gate branch.
+                saveMethod.replaceInstruction(
+                    layoutPolicyGateIndex + 1,
+                    "nop",
+                )
+                val spilledMap = saveLocalBase
+                val spilledKey = saveLocalBase + 1
+                val loadedFlag = saveLocalBase + 2
+                val timelineArgument = saveLocalBase + 3
+                val identityArgument = saveLocalBase + 4
+                val accountIdArgument = saveLocalBase + 5
+                val indexArgument = saveLocalBase + 7
+                val offsetArgument = saveLocalBase + 8
+                saveMethod.insertHook(
+                    index = mapPutIndex,
+                    relocateBranchTargets = false,
+                ) {
+                    move(spilledMap, saveMapRegister, OBJECT_DESCRIPTOR)
+                    move(spilledKey, saveTimelineRegister, OBJECT_DESCRIPTOR)
+                    move(saveMapRegister, saveMethod.p0Register, OBJECT_DESCRIPTOR)
+                    iget(saveMapRegister, saveMapRegister, stateFlowField)
+                    checkCast(saveMapRegister, stateGetValueReference.definingClass)
+                    invokeVirtual(stateGetValueReference, saveMapRegister)
+                    moveResult(saveMapRegister, OBJECT_DESCRIPTOR)
+                    instanceOf(saveTimelineRegister, saveMapRegister, successStateType)
+                    move(loadedFlag, saveTimelineRegister, "Z")
+                    ifEqz(loadedFlag, Target.Local(SAVE_SKIPPED_LABEL))
+                    move(timelineArgument, spilledKey, OBJECT_DESCRIPTOR)
+                    move(saveMapRegister, saveMethod.p0Register, OBJECT_DESCRIPTOR)
+                    iget(saveMapRegister, saveMapRegister, repositoryField)
+                    invokeInterface(methodReference(timelineIdentityGetterReference), saveMapRegister)
+                    moveResult(saveMapRegister, OBJECT_DESCRIPTOR)
+                    iget(saveMapRegister, saveMapRegister, timelineIdentityField)
+                    move(identityArgument, saveMapRegister, OBJECT_DESCRIPTOR)
+                    invokeVirtual(
+                        methodReference("$componentDescriptor->$ACCOUNT_ID_BRIDGE_NAME()J"),
+                        saveMethod.p0Register,
+                    )
+                    moveResult(accountIdArgument, "J")
+                    val (positionIndexField, positionOffsetField) =
+                        holderPositionFields.also { fields ->
+                            if (fields.size != 2) {
+                                throw PatchException(
+                                    "Expected two NewX scroll-position holder fields, found ${fields.size}",
+                                )
+                            }
+                        }
+                    iget(saveTimelineRegister, saveHolderRegister, positionIndexField)
+                    move(indexArgument, saveTimelineRegister, "I")
+                    iget(saveTimelineRegister, saveHolderRegister, positionOffsetField)
+                    move(offsetArgument, saveTimelineRegister, "I")
+                    invokeStatic(
+                        methodReference(SAVE_POSITION_DESCRIPTOR),
+                        timelineArgument,
+                        identityArgument,
+                        accountIdArgument,
+                        accountIdArgument + 1,
+                        indexArgument,
+                        offsetArgument,
+                    )
+                    label(SAVE_SKIPPED_LABEL)
+                    move(saveMapRegister, spilledMap, OBJECT_DESCRIPTOR)
+                    move(saveTimelineRegister, spilledKey, OBJECT_DESCRIPTOR)
+                    ifEqz(loadedFlag, Target.AfterOriginal(1))
+                }
+                return@execute
+            }
             val resumePositionDescriptor = resumePositionMatch.originalClassDef.type
             val resumePositionClass = mutableClassDefBy(resumePositionDescriptor)
             val resumeEntryIdField =

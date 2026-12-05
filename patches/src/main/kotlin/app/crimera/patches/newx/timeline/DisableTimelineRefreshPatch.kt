@@ -142,6 +142,32 @@ private object NewXHomeTitleTapRefreshFingerprint : Fingerprint(
         ),
 )
 
+// 12.49 graduated the feature switch while keeping the same ComparableTimeMark tap-window handler.
+private object NewXHomeGraduatedTitleTapRefreshFingerprint : Fingerprint(
+    definingClass = HOME_TABBED_PACKAGE,
+    returnType = "V",
+    filters =
+        listOf(
+            methodCall(
+                opcode = Opcode.INVOKE_INTERFACE,
+                returnType = COMPARABLE_TIME_MARK_DESCRIPTOR,
+            ),
+        ),
+    custom = { method, _ ->
+        val opcodes =
+            method.implementation?.instructions?.toList().orEmpty().mapNotNull { instruction ->
+                if (instruction.opcode != Opcode.IGET_OBJECT && instruction.opcode != Opcode.IPUT_OBJECT) {
+                    return@mapNotNull null
+                }
+                val field = instruction.getReference<FieldReference>() ?: return@mapNotNull null
+                instruction.opcode.takeIf {
+                    field.definingClass == method.definingClass && field.type == COMPARABLE_TIME_MARK_DESCRIPTOR
+                }
+            }.toSet()
+        Opcode.IGET_OBJECT in opcodes && Opcode.IPUT_OBJECT in opcodes
+    },
+)
+
 /**
  * The Back-to-For-You handler and its analytics disappeared when explicit double taps gained
  * their own timing window. Foreground refresh still uses the timeout in the URT refresh policy.
@@ -154,9 +180,12 @@ private fun requireReplacedHomeBackRefresh() {
                 backRefreshAnalytics.joinToString { it.originalMethod.toString() },
         )
     }
+    val titleTapMatches =
+        NewXHomeTitleTapRefreshFingerprint.scopedMatchAllOrNull().orEmpty()
+            .ifEmpty { NewXHomeGraduatedTitleTapRefreshFingerprint.scopedMatchAll() }
     val titleTap = requireExactlyOne(
         "NewX home title-tap refresh handler",
-        NewXHomeTitleTapRefreshFingerprint.scopedMatchAll().map { it.originalMethod },
+        titleTapMatches.map { it.originalMethod },
     )
     val titleTapCode = titleTap.implementation?.instructions?.toList().orEmpty()
     val tapWindowField = requireExactlyOne(
