@@ -13,6 +13,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.registersUsed
@@ -646,10 +647,21 @@ private fun forceMediaClassDownloadable(match: Match) {
     val downloadableField = booleanFields.single()
 
     forceBooleanResult(match)
+    forceMediaFieldDownloadable(
+        classDef = match.classDef,
+        downloadableField = downloadableField,
+        relocateBranchTargets = false,
+    )
+}
 
-    val constructors = match.classDef.methods.filter { it.name == "<init>" }
+private fun forceMediaFieldDownloadable(
+    classDef: MutableClass,
+    downloadableField: FieldReference,
+    relocateBranchTargets: Boolean,
+) {
+    val constructors = classDef.methods.filter { it.name == "<init>" }
     if (constructors.isEmpty()) {
-        throw PatchException("NewX downloadable media class has no constructors: ${match.originalClassDef.type}")
+        throw PatchException("NewX downloadable media class has no constructors: ${classDef.type}")
     }
 
     var patchedConstructorWrites = 0
@@ -667,9 +679,9 @@ private fun forceMediaClassDownloadable(match: Match) {
                     ?: throw PatchException(
                         "NewX downloadable field write has an unexpected instruction shape: $iput",
                     )
-            // The old insertion left every label on the field write, so a branch that reaches it
-            // directly keeps skipping the hook, exactly as before.
-            constructor.insertHook(iput.location.index, relocateBranchTargets = false) {
+            // When forcing an inlined field without a getter, relocate branch targets so every
+            // branch reaching the field write (including deserialized mask branches) forces 1.
+            constructor.insertHook(iput.location.index, relocateBranchTargets = relocateBranchTargets) {
                 constInt(register, 1)
             }
             patchedConstructorWrites++
@@ -756,10 +768,43 @@ val newXDownloadPatch =
                 MediaContentGifIsDownloadableFingerprint.scopedMatchAll(),
                 expectedCount = 1,
             ).forEach(::forceMediaClassDownloadable)
-            requireMatches(
-                "NewX image media downloadability method",
-                MediaContentImageIsDownloadableFingerprint.scopedMatchAll(),
-                expectedCount = 1,
-            ).forEach(::forceMediaClassDownloadable)
+            val imageDownloadableMatches =
+                MediaContentImageIsDownloadableFingerprint.scopedMatchAllOrNull().orEmpty()
+            if (imageDownloadableMatches.isNotEmpty()) {
+                requireMatches(
+                    "NewX image media downloadability method",
+                    imageDownloadableMatches,
+                    expectedCount = 1,
+                ).forEach(::forceMediaClassDownloadable)
+            } else {
+                // 12.50 devirtualized MediaContentImage's downloadable getter into direct reads of
+                // its boolean field; force all constructor writes of that field to true instead.
+                val imageClassMatch =
+                    requireExactlyOne(
+                        "NewX image media class",
+                        MediaContentImageClassFingerprint.scopedMatchAll(),
+                    )
+                val imageDownloadableField = downloadableField(imageClassMatch.originalClassDef)
+                val unexpectedGetters =
+                    imageClassMatch.originalClassDef.methods.filter { candidate ->
+                        candidate.returnType == "Z" &&
+                            candidate.parameterTypes.isEmpty() &&
+                            candidate.implementation?.instructions?.any { insn ->
+                                insn.opcode == Opcode.IGET_BOOLEAN &&
+                                    insn.getReference<FieldReference>()?.toString() == imageDownloadableField.toString()
+                            } == true
+                    }
+                if (unexpectedGetters.isNotEmpty()) {
+                    throw PatchException(
+                        "NewX image media class still has unread downloadable getters: " +
+                            unexpectedGetters.joinToString(),
+                    )
+                }
+                forceMediaFieldDownloadable(
+                    classDef = imageClassMatch.classDef,
+                    downloadableField = imageDownloadableField,
+                    relocateBranchTargets = true,
+                )
+            }
         }
     }

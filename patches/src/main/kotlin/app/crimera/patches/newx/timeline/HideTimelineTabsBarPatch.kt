@@ -174,10 +174,15 @@ private fun hasTimelineTabsParameters(
 
     val callbackStart = leadingObjects
     val flagStart = callbackStart + TIMELINE_TABS_CALLBACK_PREFIX.size
+    val flagEnd = flagStart + TIMELINE_TABS_FLAG_COUNT
     val tailStart = parameters.size - TIMELINE_TABS_TAIL.size
-    if (tailStart - flagStart != TIMELINE_TABS_FLAG_COUNT) return false
+    // 12.50 inserted a `com.x.ui.common.tabs` style/config parameter between the boolean flags
+    // and the trailing `(Function0, Modifier, Composer, Int)` group on the pager-state variant.
+    val extraBetweenFlagsAndTail = tailStart - flagEnd
+    if (extraBetweenFlagsAndTail !in 0..1) return false
+    if (extraBetweenFlagsAndTail == 1 && !parameters[flagEnd].startsWith(COMMON_TABS_SCOPE)) return false
     if (parameters.subList(callbackStart, flagStart) != TIMELINE_TABS_CALLBACK_PREFIX) return false
-    if (parameters.subList(flagStart, tailStart).any { it != BOOLEAN_DESCRIPTOR }) return false
+    if (parameters.subList(flagStart, flagEnd).any { it != BOOLEAN_DESCRIPTOR }) return false
     return parameters.subList(tailStart, parameters.size) == TIMELINE_TABS_TAIL
 }
 
