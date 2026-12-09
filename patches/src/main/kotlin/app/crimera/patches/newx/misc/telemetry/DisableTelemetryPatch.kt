@@ -14,6 +14,7 @@ import app.crimera.patches.common.parameterDescriptors
 import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.common.scopedMatchAll
 import app.crimera.patches.newx.misc.extension.newXExtensionPatch
+import app.crimera.patches.newx.misc.extension.newXInitHook
 import app.crimera.patches.newx.misc.featureflags.featureFlagPatch
 import app.crimera.patches.newx.settings.Categories
 import app.crimera.patches.newx.settings.newXToggle
@@ -66,13 +67,19 @@ private const val CRASHLYTICS_SCOPE = "Lcom/google/firebase/crashlytics/"
 private const val CRASHLYTICS_COMMON_PREFIX = "Lcom/google/firebase/crashlytics/internal/common/"
 private const val FIREBASE_SESSIONS_SETTINGS_SCOPE = "Lcom/google/firebase/sessions/settings/"
 private const val APP_MEASUREMENT_SCOPE = "Lcom/google/android/gms/measurement/internal/"
+private const val DATATRANSPORT_RUNTIME_SCOPE = "Lcom/google/android/datatransport/runtime/"
 
 private const val SCRIBES_WORKER_DESCRIPTOR = "Lcom/x/scribing/workmanager/ScribesWorker;"
 private const val INSTALLED_APPS_WORKER_DESCRIPTOR = "Lcom/x/promoted/InstalledAppsWorker;"
+private const val DATATRANSPORT_JOB_SERVICE_DESCRIPTOR =
+    "Lcom/google/android/datatransport/runtime/scheduling/jobscheduling/JobInfoSchedulerService;"
+private const val JOB_PARAMETERS_DESCRIPTOR = "Landroid/app/job/JobParameters;"
 
 private const val TELEMETRY_BLOCKER_DESCRIPTOR = "$EXTENSION_PACKAGE/misc/TelemetryBlocker;"
 private val TELEMETRY_BLOCKER_IS_ENABLED =
     methodReference("$TELEMETRY_BLOCKER_DESCRIPTOR->isEnabled()$BOOLEAN_DESCRIPTOR")
+private val TELEMETRY_BLOCKER_MARK_CONTEXT_READY =
+    methodReference("$TELEMETRY_BLOCKER_DESCRIPTOR->markContextReady()$VOID_DESCRIPTOR")
 
 private const val USER_EVENT_REPORTER_TAG = "UserEventReporterImpl"
 private const val EMPTY_EVENT_NAME_MSG = "Skipping event with empty event name"
@@ -93,6 +100,10 @@ private const val OOME_NON_FATAL_MSG = "oome_non_fatal"
 private const val SESSIONS_CACHE_MSG = "Remote settings cache not expired. Using cached values."
 private const val SESSIONS_INSTALL_ID_HEADER = "X-Crashlytics-Installation-ID"
 private const val ANALYTICS_DEACTIVATED_KEY = "firebase_analytics_collection_deactivated"
+private const val DATATRANSPORT_JOB_SCHEDULER_TAG = "TRuntime.JobInfoScheduler"
+private const val DATATRANSPORT_ALREADY_SCHEDULED_MSG = "Upload for context %s is already scheduled. Returning..."
+private const val DATATRANSPORT_NULL_TRANSFORMER_MSG = "Null transformer"
+private const val DATATRANSPORT_NULL_NAME_MSG = "Null transportName"
 
 private val TELEMETRY_MANIFEST_META_DATA =
     listOf(
@@ -201,6 +212,17 @@ private object AppMeasurementDeactivatedFingerprint : Fingerprint(
     filters = listOf(string(ANALYTICS_DEACTIVATED_KEY)),
 )
 
+private object DataTransportSendFingerprint : Fingerprint(
+    definingClass = DATATRANSPORT_RUNTIME_SCOPE,
+    returnType = VOID_DESCRIPTOR,
+    filters = listOf(string(DATATRANSPORT_NULL_TRANSFORMER_MSG)),
+    custom = { method, _ ->
+        !AccessFlags.STATIC.isSet(method.accessFlags) &&
+            method.parameterTypes.size == 2 &&
+            methodContainsExactString(method, DATATRANSPORT_NULL_NAME_MSG)
+    },
+)
+
 internal data class ResolvedUserEventReporterTargets(
     val ownerDescriptor: String,
     val submitEventMethod: Method,
@@ -273,6 +295,15 @@ val newXDisableTelemetryPatch =
         )
 
         execute {
+            // sharedExtensionPatch finalizes after this patch and inserts Utils.setContext at index 0,
+            // so markContextReady() always runs right after shared context initialization.
+            newXInitHook.fingerprint.method.insertHook(
+                index = 0,
+                relocateBranchTargets = false,
+            ) {
+                invokeStatic(TELEMETRY_BLOCKER_MARK_CONTEXT_READY)
+            }
+
             val unitField = resolveKotlinUnitInstanceField(classDefBy(KOTLIN_UNIT_DESCRIPTOR))
 
             // 1. X primary scribe / client-event pipeline: drop events, stop periodic flush timers,
@@ -430,7 +461,35 @@ val newXDisableTelemetryPatch =
                 )
             injectReturnBooleanIfTelemetryDisabled(appMeasMatch.classDef, appMeasMatch.method, value = true)
 
-            // 8. Disable built-in X telemetry, promoted logging, energy/frame-health/process-exit,
+            // 8. Google DataTransport / Firelog uploader (Crashlytics, Sessions, Perf, MLKit, Play Billing,
+            // FCM metrics): drop new events cleanly while invoking TransportScheduleCallback, stop new
+            // JobInfoScheduler jobs, and immediately complete any pre-existing JobInfoSchedulerService jobs.
+            val dataTransportJobService = mutableClassDefBy(DATATRANSPORT_JOB_SERVICE_DESCRIPTOR)
+            val dataTransportOnStartJob = resolveJobServiceOnStartJobMethod(dataTransportJobService)
+            injectReturnBooleanIfTelemetryDisabled(dataTransportJobService, dataTransportOnStartJob, value = false)
+
+            val (dtSchedulerClassDef, dtScheduleMethod) =
+                resolveDataTransportJobSchedulerMethod(classDefByStrings(DATATRANSPORT_JOB_SCHEDULER_TAG))
+            val mutableDtSchedulerClass = mutableClassDefBy(dtSchedulerClassDef.type)
+            injectReturnVoidIfTelemetryDisabled(
+                mutableDtSchedulerClass,
+                mutableDtSchedulerClass.requireMutableMethod(dtScheduleMethod, "DataTransport JobInfoScheduler"),
+            )
+
+            val dtSendMatch =
+                requireExactlyOne(
+                    "DataTransport TransportImpl schedule method",
+                    DataTransportSendFingerprint.scopedMatchAll(),
+                )
+            val callbackType = dtSendMatch.originalMethod.parameterTypes[1].toString()
+            val callbackMethod = resolveTransportScheduleCallbackMethod(classDefBy(callbackType))
+            injectCompleteTransportScheduleIfTelemetryDisabled(
+                dtSendMatch.classDef,
+                dtSendMatch.method,
+                callbackMethod,
+            )
+
+            // 9. Disable built-in X telemetry, promoted logging, energy/frame-health/process-exit,
             // push-scribe, and Braze feature switches (preserving user overrides in Feature Switches).
             TELEMETRY_FEATURE_FLAGS_DISABLED.forEach { flagName ->
                 setNewXFeatureFlag(flagName, enabled = false)
@@ -639,6 +698,75 @@ internal fun resolveCrashlyticsLoggerTargets(
         nonFatalMethod = nonFatalMethod,
     )
 }
+
+internal fun resolveDataTransportJobSchedulerMethod(
+    candidateClasses: Iterable<ClassDef>,
+): Pair<ClassDef, Method> {
+    val matches =
+        candidateClasses
+            .distinctBy { it.type }
+            .flatMap { classDef ->
+                classDef.methods
+                    .filter { method ->
+                        !AccessFlags.STATIC.isSet(method.accessFlags) &&
+                            method.returnType == VOID_DESCRIPTOR &&
+                            method.parameterTypes.size == 3 &&
+                            method.parameterTypes[1].toString() == "I" &&
+                            method.parameterTypes[2].toString() == BOOLEAN_DESCRIPTOR &&
+                            methodContainsExactString(method, DATATRANSPORT_JOB_SCHEDULER_TAG) &&
+                            methodContainsExactString(method, DATATRANSPORT_ALREADY_SCHEDULED_MSG)
+                    }
+                    .map { method -> classDef to method }
+            }
+
+    return requireExactlyOne(
+        "Google DataTransport JobInfoScheduler.schedule",
+        matches,
+    ) { (_, method) -> method.toString() }
+}
+
+internal fun resolveTransportScheduleCallbackMethod(callbackInterface: ClassDef): MethodReference =
+    requireExactlyOne(
+        "Google DataTransport TransportScheduleCallback.onSchedule in ${callbackInterface.type}",
+        callbackInterface.methods.filter { method ->
+            !AccessFlags.STATIC.isSet(method.accessFlags) &&
+                method.returnType == VOID_DESCRIPTOR &&
+                method.parameterDescriptors() == listOf(EXCEPTION_DESCRIPTOR)
+        },
+    ) { method -> method.toString() }
+
+internal fun injectCompleteTransportScheduleIfTelemetryDisabled(
+    ownerClass: MutableClass,
+    method: MutableMethod,
+    callbackMethod: MethodReference,
+): MutableMethod {
+    val target = ownerClass.ensureEntryScratchRegisters(method, 2)
+    val callbackParamRegister = target.p0Register + 2
+    target.insertHook(index = 0, relocateBranchTargets = false) {
+        val flagReg = scratchRegister(RegisterLimit.FOUR_BIT)
+        val callbackReg = scratchRegister(RegisterLimit.FOUR_BIT)
+        invokeStatic(TELEMETRY_BLOCKER_IS_ENABLED)
+        moveResult(flagReg, BOOLEAN_DESCRIPTOR)
+        ifEqz(flagReg, Target.Original)
+        move(callbackReg, callbackParamRegister, callbackMethod.definingClass)
+        ifEqz(callbackReg, Target.Local("skip_callback"))
+        constInt(flagReg, 0)
+        invokeInterface(callbackMethod, callbackReg, flagReg)
+        label("skip_callback")
+        returnVoid()
+    }
+    return target
+}
+
+private fun resolveJobServiceOnStartJobMethod(serviceClass: MutableClass): MutableMethod =
+    requireExactlyOne(
+        "DataTransport JobInfoSchedulerService.onStartJob in ${serviceClass.type}",
+        serviceClass.methods.filter { method ->
+            method.name == "onStartJob" &&
+                method.returnType == BOOLEAN_DESCRIPTOR &&
+                method.parameterDescriptors() == listOf(JOB_PARAMETERS_DESCRIPTOR)
+        },
+    )
 
 internal fun injectReturnVoidIfTelemetryDisabled(
     ownerClass: MutableClass,

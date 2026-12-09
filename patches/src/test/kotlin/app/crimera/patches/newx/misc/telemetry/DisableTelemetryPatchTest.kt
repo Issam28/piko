@@ -239,6 +239,69 @@ class DisableTelemetryPatchTest {
         assertTrue(resolveKotlinUnitInstanceField(unitClass).name == "a")
     }
 
+    @Test
+    fun `resolves DataTransport scheduler and callback and emits null-safe completion hook`() {
+        val schedulerOwner = "Lio/ktor/client/plugins/api/c;"
+        val scheduleMethod =
+            method(
+                schedulerOwner,
+                "C",
+                listOf("Lcom/google/android/datatransport/runtime/i;", "I", "Z"),
+                "V",
+                5,
+            ) {
+                add("const-string v0, \"TRuntime.JobInfoScheduler\"")
+                add("const-string v1, \"Upload for context %s is already scheduled. Returning...\"")
+                add("return-void")
+            }
+        val schedulerClass = classDef(schedulerOwner, methods = listOf(scheduleMethod))
+        val (resolvedSchedClass, resolvedSchedMethod) =
+            resolveDataTransportJobSchedulerMethod(listOf(schedulerClass))
+        assertEquals(schedulerOwner, resolvedSchedClass.type)
+        assertEquals("C", resolvedSchedMethod.name)
+
+        val callbackOwner = "Lcom/google/android/datatransport/i;"
+        val onSchedule =
+            method(callbackOwner, "a", listOf("Ljava/lang/Exception;"), "V", 2) {
+                add("return-void")
+            }
+        val callbackInterface = classDef(callbackOwner, methods = listOf(onSchedule))
+        val resolvedCallback = resolveTransportScheduleCallbackMethod(callbackInterface)
+        assertEquals("a", resolvedCallback.name)
+
+        // Zero-local TransportImpl.schedule(Event, Callback) -> must expand by 2 scratch regs and invoke callback(null).
+        val sendMethod =
+            method(
+                "Lcom/google/android/datatransport/runtime/q;",
+                "a",
+                listOf("Lcom/google/android/datatransport/a;", callbackOwner),
+                "V",
+                3,
+            ) {
+                add("return-void")
+            }
+        val mutableTransport = MutableClass(classDef("Lcom/google/android/datatransport/runtime/q;", methods = listOf(sendMethod)))
+        val patchedSend =
+            injectCompleteTransportScheduleIfTelemetryDisabled(
+                mutableTransport,
+                mutableTransport.methods.single { it.name == "a" },
+                resolvedCallback,
+            )
+        assertEquals(
+            listOf(
+                Opcode.INVOKE_STATIC,
+                Opcode.MOVE_RESULT,
+                Opcode.IF_EQZ,
+                Opcode.MOVE_OBJECT,
+                Opcode.IF_EQZ,
+                Opcode.CONST_4,
+                Opcode.INVOKE_INTERFACE,
+                Opcode.RETURN_VOID,
+            ),
+            patchedSend.instructions.take(8).map { it.opcode },
+        )
+    }
+
     private fun MethodImplementationBuilder.add(instruction: String) = addInstruction(instruction.toInstruction())
 
     private fun method(

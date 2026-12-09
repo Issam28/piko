@@ -66,4 +66,14 @@ public final class TelemetryBlockerTest {
 
         assertTrue(enabled);
     }
+
+    @Test
+    public void isEnabledReturnsTrueWithoutTouchingContextBeforeMarkContextReady() {
+        TelemetryBlocker.setContextReadyForTest(false);
+        try {
+            assertTrue(TelemetryBlocker.isEnabled());
+        } finally {
+            TelemetryBlocker.setContextReadyForTest(false);
+        }
+    }
 }
