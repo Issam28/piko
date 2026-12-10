@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-09T12:07:00",
-  "description": "## [3.12.0-dev.18](https://github.com/Issam28/piko/commit/f13f6360) (2026-12-09)\n\n### 🐛 Bug Fixes\n\n* **Twitter:** Harden `NewX: Disable analytics and telemetry` by blocking Google DataTransport / Firelog uploads and `JobInfoSchedulerService` background wakelocks/retries (`TransportImpl.schedule`, `JobInfoScheduler.schedule`, `JobInfoSchedulerService.onStartJob`), and eliminate early startup `Context is not set` logcat noise in `TelemetryBlocker` ([f13f6360](https://github.com/Issam28/piko/commit/f13f6360))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.18/patches-3.12.0-dev.18.mpp",
-  "version": "3.12.0-dev.18"
+  "created_at": "2026-12-10T22:51:00",
+  "description": "## [3.12.0-dev.19](https://github.com/Issam28/piko/commit/e9806943) (2026-12-10)\n\n### ✨ Features\n\n* **Twitter:** Add `NewX: Reduce background activity` patch (opt-in, ported from `kveld9/kveld-extra-morphe-patches`) with configurable options to disable WorkManager/boot receivers, home screen widgets, and Cast/NFC companion services in `AndroidManifest.xml` ([e9806943](https://github.com/Issam28/piko/commit/e9806943))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.0-dev.19/patches-3.12.0-dev.19.mpp",
+  "version": "3.12.0-dev.19"
 }
