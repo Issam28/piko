@@ -187,7 +187,7 @@ private fun resolvePostDetailSlotActivationCallIndex(
     val instructions =
         method.implementation?.instructions?.toList()
             ?: throw PatchException("Method has no implementation: ${method.definingClass}->${method.name}")
-    val expectedParams = listOf(FUNCTION1_DESCRIPTOR, FUNCTION2_DESCRIPTOR)
+    val expectedParams = listOf(FUNCTION2_DESCRIPTOR, FUNCTION1_DESCRIPTOR)
     val candidates = mutableListOf<Int>()
 
     for (igetIndex in instructions.indices) {

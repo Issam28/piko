@@ -113,6 +113,7 @@ internal fun Method.isPostDividerContentHelper(): Boolean {
 
 /** The reply facepile draws another connector behind the stacked reply avatars. */
 private object NewXReplyFacepileDividerFingerprint : Fingerprint(
+    definingClass = "Lcom/x/urt/",
     isStatic = true,
     returnType = "V",
     filters = listOf(
@@ -125,21 +126,9 @@ private object NewXReplyFacepileDividerFingerprint : Fingerprint(
             returnType = "I",
         ),
         methodCall(
-            definingClass = "Ljava/lang/Iterable;",
-            name = "iterator",
-            parameters = emptyList(),
-            returnType = "Ljava/util/Iterator;",
-        ),
-        methodCall(
-            definingClass = "Ljava/util/Iterator;",
-            name = "hasNext",
-            parameters = emptyList(),
-            returnType = "Z",
-        ),
-        methodCall(
-            definingClass = "Ljava/util/Iterator;",
-            name = "next",
-            parameters = emptyList(),
+            definingClass = ARRAY_LIST_DESCRIPTOR,
+            name = "get",
+            parameters = listOf(INSETS_DESCRIPTOR),
             returnType = OBJECT_DESCRIPTOR,
         ),
         // Draws the connector behind the avatars.

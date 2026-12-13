@@ -535,11 +535,11 @@ private fun resolvePagingEvent(classDefs: List<ClassDef>): ResolvedPagingEvent {
                 // lazy/grid state lives deeper and is excluded by the direct-scope check.
                 val parameters = method.parameterDescriptors()
                 parameters.size == 5 &&
-                    parameters[0] == stateInterface.type &&
-                    isDirectDescriptorInScope(parameters[1], COMPOSE_LAZY_SCOPE) &&
-                    parameters[2] == FUNCTION2 &&
-                    parameters[3] == COMPOSER &&
-                    parameters[4] == INT_DESCRIPTOR
+                    parameters.count { it == stateInterface.type } == 1 &&
+                    parameters.count { isDirectDescriptorInScope(it, COMPOSE_LAZY_SCOPE) } == 1 &&
+                    parameters.count { it == FUNCTION2 } == 1 &&
+                    parameters.count { it == COMPOSER } == 1 &&
+                    parameters.count { it == INT_DESCRIPTOR } == 1
             }
     val nativeTrigger =
         requireExactlyOne("NewX native bottom paginator scroll trigger", nativeTriggerCandidates)

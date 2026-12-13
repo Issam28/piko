@@ -39,7 +39,7 @@ private const val ITERABLE_DESCRIPTOR = "Ljava/lang/Iterable;"
 private const val X_PACKAGE_SCOPE = "Lcom/x/"
 
 private object TimelineItemsImmutableListConverterFingerprint : Fingerprint(
-    definingClass = X_PACKAGE_SCOPE,
+    definingClass = "Lkotlinx/collections/immutable/",
     parameters = listOf(ITERABLE_DESCRIPTOR),
     custom = { method, _ ->
         AccessFlags.STATIC.isSet(method.accessFlags) &&

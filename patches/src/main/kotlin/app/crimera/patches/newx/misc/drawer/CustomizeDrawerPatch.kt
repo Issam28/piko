@@ -63,6 +63,7 @@ import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.numberOfParameterRegisters
 import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.registersUsed
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -797,11 +798,10 @@ private fun resolveItemDrawerTabNavigation(
         "NewX item drawer Communities navigation",
         Fingerprint(
             definingClass = "Lcom/x/main/landing/",
-            parameters = listOf(itemType),
+            parameters = emptyList(),
             returnType = "V",
             isStatic = false,
             filters = listOf(
-                fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = communitiesItem, type = communitiesItem),
                 fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = tabData.navigationType, name = "COMMUNITIES"),
                 methodCall(
                     definingClass = FUNCTION1_DESCRIPTOR,
@@ -811,12 +811,32 @@ private fun resolveItemDrawerTabNavigation(
                     opcodes = INVOKE_INTERFACE_OPCODES,
                 ),
             ),
+            custom = { method, classDef ->
+                classDef.methods.any { dispatcher ->
+                    !AccessFlags.STATIC.isSet(dispatcher.accessFlags) &&
+                        dispatcher.returnType == "V" &&
+                        dispatcher.parameterTypes.map(CharSequence::toString) == listOf(itemType) &&
+                        dispatcher.implementation?.instructions?.any { insn ->
+                            insn.opcode == Opcode.SGET_OBJECT &&
+                                insn.getReference<FieldReference>()?.let {
+                                    it.definingClass == communitiesItem && it.type == communitiesItem
+                                } == true
+                        } == true &&
+                        dispatcher.implementation?.instructions?.any { insn ->
+                            val call = insn.getReference<MethodReference>() ?: return@any false
+                            call.definingClass == classDef.type &&
+                                call.name == method.name &&
+                                call.parameterTypes.isEmpty() &&
+                                call.returnType == "V"
+                        } == true
+                }
+            },
         ).scopedMatchAll(),
     )
     val method = match.originalMethod
     val code = method.instructions.toList()
-    val enumRead = match.instructionMatches[1].index
-    val tabChange = match.instructionMatches[2].index
+    val enumRead = match.instructionMatches[0].index
+    val tabChange = match.instructionMatches[1].index
     val close = method.closeEventCallIndex(tabChange)
     val (tabFunction, tabArgument) = code[tabChange].registersUsed
     val (closeReceiver, closeArgument) = code[close].registersUsed

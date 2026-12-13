@@ -118,7 +118,7 @@ private object FilteredSearchBarOwnerFingerprint : Fingerprint(
     returnType = VOID_DESCRIPTOR,
     custom = { method, classDef ->
         isDirectPackageMember(classDef.type, SEARCH_FILTER_SCOPE) &&
-            isEditableFilteredSearchBar(method)
+            (isEditableFilteredSearchBar(method) || isClickableFilteredSearchBar(method))
     },
 )
 
@@ -150,46 +150,20 @@ val newXHideSearchBarPatch =
             // 1. Hide the shared NewX search bar composables (clickable pill used on Explore,
             // side column, Search results, DMs, etc., and editable search field used on Search
             // query, drawer, DMs, lists, share sheet, etc.).
-            val searchIconClasses =
-                SharedSearchIconLambdaFingerprint
-                    .scopedMatchAllOrNull()
-                    .orEmpty()
+            val sharedOwnerCandidates =
+                SharedEditableSearchBarOwnerFingerprint
+                    .scopedMatchAll()
                     .map { it.originalClassDef }
                     .distinctBy { it.type }
-            val sharedBars =
-                if (searchIconClasses.isNotEmpty()) {
-                    val searchIconClass = resolveSharedSearchIconLambda(searchIconClasses)
-                    val sharedOwnerCandidates =
-                        Fingerprint(
-                            definingClass = TEXTFIELD_SCOPE,
-                            name = "<clinit>",
-                            returnType = VOID_DESCRIPTOR,
-                            filters = listOf(opcode(Opcode.NEW_INSTANCE)),
-                            custom = { method, classDef ->
-                                isDirectPackageMember(classDef.type, TEXTFIELD_SCOPE) &&
-                                    methodInstantiatesType(method, searchIconClass.type)
-                            },
-                        ).scopedMatchAll()
-                            .map { it.originalClassDef }
-                            .distinctBy { it.type }
-                    resolveSharedSearchBarMethods(searchIconClass, sharedOwnerCandidates)
-                } else {
-                    val sharedOwnerCandidates =
-                        SharedEditableSearchBarOwnerFingerprint
-                            .scopedMatchAll()
-                            .map { it.originalClassDef }
-                            .distinctBy { it.type }
-                    resolveSharedSearchBarMethodsBySignature(sharedOwnerCandidates)
-                }
-            val mutableSharedOwner = mutableClassDefBy(sharedBars.ownerDescriptor)
-            hideSearchBar.returnVoidIfEnabled(
-                mutableSharedOwner.requireMutableMethod(sharedBars.clickableSearchBar, "NewX clickable search bar"),
-                0,
-            )
-            hideSearchBar.returnVoidIfEnabled(
-                mutableSharedOwner.requireMutableMethod(sharedBars.editableSearchBar, "NewX editable search bar"),
-                0,
-            )
+            val (sharedOwnerDescriptor, sharedSearchBarMethods) =
+                resolveSharedSearchBarMethodsBySignature(sharedOwnerCandidates)
+            val mutableSharedOwner = mutableClassDefBy(sharedOwnerDescriptor)
+            sharedSearchBarMethods.forEach { method ->
+                hideSearchBar.returnVoidIfEnabled(
+                    mutableSharedOwner.requireMutableMethod(method, "NewX shared search bar"),
+                    0,
+                )
+            }
 
             // 2. Hide the filtered search bar composables used on Search Results and Search Query
             // when search filters are active.
@@ -198,22 +172,20 @@ val newXHideSearchBarPatch =
                     .scopedMatchAll()
                     .map { it.originalClassDef }
                     .distinctBy { it.type }
-            val filteredBars = resolveFilteredSearchBarMethods(filteredOwnerCandidates)
-            val mutableFilteredOwner = mutableClassDefBy(filteredBars.ownerDescriptor)
-            hideSearchBar.returnVoidIfEnabled(
-                mutableFilteredOwner.requireMutableMethod(
-                    filteredBars.clickableSearchBar,
-                    "NewX clickable filtered search bar",
-                ),
-                0,
-            )
-            hideSearchBar.returnVoidIfEnabled(
-                mutableFilteredOwner.requireMutableMethod(
-                    filteredBars.editableSearchBar,
-                    "NewX editable filtered search bar",
-                ),
-                0,
-            )
+            resolveFilteredSearchBarTargets(filteredOwnerCandidates)
+                .groupBy({ it.first }, { it.second })
+                .forEach { (ownerDescriptor, methods) ->
+                    val mutableFilteredOwner = mutableClassDefBy(ownerDescriptor)
+                    methods.forEach { method ->
+                        hideSearchBar.returnVoidIfEnabled(
+                            mutableFilteredOwner.requireMutableMethod(
+                                method,
+                                "NewX filtered search bar",
+                            ),
+                            0,
+                        )
+                    }
+                }
 
             // 3. Block navigation to search-entry screens across every concrete Navigator
             // implementation so re-tapping or long-pressing the Explore bottom tab (or tapping
@@ -324,7 +296,7 @@ internal fun resolveSharedSearchBarMethods(
 
 internal fun resolveSharedSearchBarMethodsBySignature(
     candidateOwnerClasses: Iterable<ClassDef>,
-): ResolvedSearchBarMethods {
+): Pair<String, List<Method>> {
     val ownerClass =
         requireExactlyOne(
             "NewX shared search bar owner class in $TEXTFIELD_SCOPE",
@@ -332,12 +304,19 @@ internal fun resolveSharedSearchBarMethodsBySignature(
                 .distinctBy { it.type }
                 .filter { classDef ->
                     isDirectPackageMember(classDef.type, TEXTFIELD_SCOPE) &&
-                        classDef.methods.any { it.name == "<clinit>" } &&
                         classDef.methods.any(::isEditableSharedSearchBar) &&
                         classDef.methods.any(::isClickableSharedSearchBar)
                 },
         ) { classDef -> classDef.type }
-    return resolveSharedSearchBarMethodsFromOwner(ownerClass)
+    val clickable = ownerClass.methods.filter(::isClickableSharedSearchBar)
+    val editable = ownerClass.methods.filter(::isEditableSharedSearchBar)
+    if (clickable.isEmpty() || editable.isEmpty()) {
+        throw PatchException(
+            "Expected clickable and editable shared search bars in ${ownerClass.type}, " +
+                "found clickable=${clickable.size}, editable=${editable.size}",
+        )
+    }
+    return ownerClass.type to (clickable + editable)
 }
 
 private fun resolveSharedSearchBarMethodsFromOwner(ownerClass: ClassDef): ResolvedSearchBarMethods {
@@ -359,6 +338,30 @@ private fun resolveSharedSearchBarMethodsFromOwner(ownerClass: ClassDef): Resolv
         clickableSearchBar = clickableSearchBar,
         editableSearchBar = editableSearchBar,
     )
+}
+
+internal fun resolveFilteredSearchBarTargets(
+    candidateClasses: Iterable<ClassDef>,
+): List<Pair<String, Method>> {
+    val directClasses =
+        candidateClasses
+            .distinctBy { it.type }
+            .filter { classDef -> isDirectPackageMember(classDef.type, SEARCH_FILTER_SCOPE) }
+    val editableMatches =
+        directClasses.flatMap { classDef ->
+            classDef.methods.filter(::isEditableFilteredSearchBar).map { method -> classDef.type to method }
+        }
+    val clickableMatches =
+        directClasses.flatMap { classDef ->
+            classDef.methods.filter(::isClickableFilteredSearchBar).map { method -> classDef.type to method }
+        }
+    if (editableMatches.isEmpty() || clickableMatches.isEmpty()) {
+        throw PatchException(
+            "Expected clickable and editable filtered search bars in $SEARCH_FILTER_SCOPE, " +
+                "found clickable=${clickableMatches.size}, editable=${editableMatches.size}",
+        )
+    }
+    return clickableMatches + editableMatches
 }
 
 internal fun resolveFilteredSearchBarMethods(candidateClasses: Iterable<ClassDef>): ResolvedSearchBarMethods {
@@ -663,10 +666,7 @@ private fun isStaticComposeVoidMethod(method: Method): Boolean {
     if (method.returnType != VOID_DESCRIPTOR) return false
     if (method.implementation == null) return false
     val params = method.parameterDescriptors()
-    val composerIndex = params.indexOfLast { it == COMPOSER_DESCRIPTOR }
-    if (composerIndex < 0 || params.count { it == COMPOSER_DESCRIPTOR } != 1) return false
-    val trailing = params.drop(composerIndex + 1)
-    return trailing.isNotEmpty() && trailing.all { it == INTEGER_DESCRIPTOR }
+    return params.count { it == COMPOSER_DESCRIPTOR } == 1 && INTEGER_DESCRIPTOR in params
 }
 
 private fun isDirectPackageMember(

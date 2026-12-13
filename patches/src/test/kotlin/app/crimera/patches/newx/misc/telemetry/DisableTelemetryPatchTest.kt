@@ -122,7 +122,7 @@ class DisableTelemetryPatchTest {
         val setKey = method(facadeOwner, "b", listOf("Ljava/lang/String;", "Ljava/lang/String;"), "V", 3) {
             add("return-void")
         }
-        val recordEx = method(facadeOwner, "a", listOf("Ljava/lang/Exception;", "Ljava/lang/Object;"), "V", 3) {
+        val recordEx = method(facadeOwner, "a", listOf("Ljava/lang/Throwable;", "Ljava/lang/Object;"), "V", 3) {
             add("return-void")
         }
         val facadeClass =

@@ -52,6 +52,7 @@ private const val VOID_DESCRIPTOR = "V"
 private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
 private const val EXCEPTION_DESCRIPTOR = "Ljava/lang/Exception;"
+private const val THROWABLE_DESCRIPTOR = "Ljava/lang/Throwable;"
 private const val CONTINUATION_DESCRIPTOR = "Lkotlin/coroutines/Continuation;"
 private const val SUSPEND_LAMBDA_DESCRIPTOR = "Lkotlin/coroutines/jvm/internal/SuspendLambda;"
 private const val KOTLIN_UNIT_DESCRIPTOR = "Lkotlin/Unit;"
@@ -95,7 +96,6 @@ private const val PERFTOWN_LOW_RATE = "perftown_low_priority_sampling_rate"
 private const val CRASHLYTICS_MANIFEST_FLAG_MSG = "firebase_crashlytics_collection_enabled manifest flag"
 private const val CRASHLYTICS_AUTO_COLLECTION_MSG = "Crashlytics automatic data collection "
 private const val CRASHLYTICS_LOGGER_ID = "crashlytics-logger"
-private const val CRASHLYTICS_NOT_PRESENT_MSG = "FirebaseCrashlytics component is not present."
 private const val OOME_NON_FATAL_MSG = "oome_non_fatal"
 private const val SESSIONS_CACHE_MSG = "Remote settings cache not expired. Using cached values."
 private const val SESSIONS_INSTALL_ID_HEADER = "X-Crashlytics-Installation-ID"
@@ -641,7 +641,7 @@ internal fun resolveFirebaseCrashlyticsFacadeTargets(
                 !AccessFlags.STATIC.isSet(candidate.accessFlags) &&
                     candidate.returnType == VOID_DESCRIPTOR &&
                     candidate.parameterTypes.size == 2 &&
-                    candidate.parameterTypes[0].toString() == EXCEPTION_DESCRIPTOR
+                    candidate.parameterTypes[0].toString() == THROWABLE_DESCRIPTOR
             },
         )
 
@@ -675,8 +675,7 @@ internal fun resolveCrashlyticsLoggerTargets(
             "NewX CrashlyticsLogger breadcrumb method in ${ownerClass.type}",
             ownerClass.methods.filter { candidate ->
                 candidate.returnType == VOID_DESCRIPTOR &&
-                    candidate.parameterDescriptors() == listOf(STRING_DESCRIPTOR, STRING_DESCRIPTOR) &&
-                    methodContainsExactString(candidate, CRASHLYTICS_NOT_PRESENT_MSG)
+                    candidate.parameterDescriptors() == listOf(STRING_DESCRIPTOR, STRING_DESCRIPTOR)
             },
         )
 
@@ -687,8 +686,7 @@ internal fun resolveCrashlyticsLoggerTargets(
                 candidate.returnType == VOID_DESCRIPTOR &&
                     candidate.parameterDescriptors() ==
                         listOf(STRING_DESCRIPTOR, NON_FATAL_ERROR_DESCRIPTOR, STRING_DESCRIPTOR) &&
-                    methodContainsExactString(candidate, OOME_NON_FATAL_MSG) &&
-                    methodContainsExactString(candidate, CRASHLYTICS_NOT_PRESENT_MSG)
+                    methodContainsExactString(candidate, OOME_NON_FATAL_MSG)
             },
         )
 

@@ -72,8 +72,7 @@ private val SERVER_ERROR_CONSTRUCTORS = listOf(
     ServerErrorConstructor(
         className = "HttpException",
         acceptedParameterLists = listOf(
-            listOf("I", INTEGER_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR),
-            listOf("I", STRING_DESCRIPTOR, STRING_DESCRIPTOR, INTEGER_DESCRIPTOR, LONG_DESCRIPTOR),
+            listOf("I", INTEGER_DESCRIPTOR, LONG_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR),
         ),
         marker = "HttpException(code=",
     ),
