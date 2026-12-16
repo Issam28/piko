@@ -154,14 +154,20 @@ private object NewXTimelineModuleBuilderFingerprint : Fingerprint(
     returnType = OBJECT_DESCRIPTOR,
     filters = listOf(
         string(TIMELINE_HEADER_KEY_ANCHOR),
-        // LazyListScope.item(key, contentType, content) of the header.
-        methodCall(
-            parameters = listOf(LAZY_PACKAGE, OBJECT_DESCRIPTOR, FUNCTION3_DESCRIPTOR, INSETS_DESCRIPTOR),
-            returnType = "V",
-        ),
     ),
-    custom = { _, classDef ->
-        !classDef.type.removePrefix(URT_UI_SCOPE).contains('/')
+    custom = { method, classDef ->
+        !classDef.type.removePrefix(URT_UI_SCOPE).contains('/') &&
+            method.implementation?.instructions?.any { instruction ->
+                val call = instruction.getReference<MethodReference>() ?: return@any false
+                if (call.returnType != "V") return@any false
+                val params = call.parameterTypes.map(CharSequence::toString)
+                params.firstOrNull()?.startsWith(LAZY_PACKAGE) == true &&
+                    (
+                        params.drop(1) == listOf(OBJECT_DESCRIPTOR, FUNCTION3_DESCRIPTOR, INSETS_DESCRIPTOR) ||
+                            params.drop(1) ==
+                            listOf("Ljava/lang/String;", OBJECT_DESCRIPTOR, FUNCTION3_DESCRIPTOR, INSETS_DESCRIPTOR)
+                    )
+            } == true
     },
 )
 
@@ -233,11 +239,12 @@ private fun Instruction.isLazyListItemCall(): Boolean {
     val reference = getReference<MethodReference>() ?: return false
     val parameters = reference.parameterTypes.map(CharSequence::toString)
     return reference.returnType == "V" &&
-        parameters.size == 4 &&
-        parameters[0].startsWith(LAZY_PACKAGE) &&
-        parameters[1] == OBJECT_DESCRIPTOR &&
-        parameters[2] == FUNCTION3_DESCRIPTOR &&
-        parameters[3] == INSETS_DESCRIPTOR
+        parameters.firstOrNull()?.startsWith(LAZY_PACKAGE) == true &&
+        (
+            parameters.drop(1) == listOf(OBJECT_DESCRIPTOR, FUNCTION3_DESCRIPTOR, INSETS_DESCRIPTOR) ||
+                parameters.drop(1) ==
+                listOf("Ljava/lang/String;", OBJECT_DESCRIPTOR, FUNCTION3_DESCRIPTOR, INSETS_DESCRIPTOR)
+        )
 }
 
 private fun MethodReference.isComposeLambdaWrapperConstructor(): Boolean =
@@ -334,7 +341,11 @@ internal fun List<Instruction>.timelineModuleDividerItemIndices(
 ): List<Int> =
     indices.filter { index ->
         if (!isZeroKeyLazyItem(index, this[index])) return@filter false
-        val contentRegister = this[index].registersUsed.getOrNull(2) ?: return@filter false
+        val reference = this[index].getReference<MethodReference>() ?: return@filter false
+        val contentParamIndex =
+            reference.parameterTypes.indexOfFirst { it.toString() == FUNCTION3_DESCRIPTOR }
+        if (contentParamIndex < 0) return@filter false
+        val contentRegister = this[index].registersUsed.getOrNull(contentParamIndex) ?: return@filter false
         val lambda = inlineContentLambda(contentRegister, index) ?: return@filter false
         val block =
             contentLambdaBlock(lambda.adapterType, lambda.discriminator) ?: return@filter false
@@ -531,9 +542,13 @@ private fun Method.matchesMethodReference(reference: MethodReference): Boolean =
         reference.parameterTypes.map(CharSequence::toString)
 
 private fun Method.timelineModuleLazyHelpers(): List<Method> {
-    val instructions = implementation?.instructions ?: return emptyList()
     val seen = HashSet<String>()
-    return buildList {
+    val result = mutableListOf<Method>()
+    val queue = java.util.ArrayDeque<Method>()
+    queue.add(this)
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        val instructions = current.implementation?.instructions ?: continue
         for (instruction in instructions) {
             if (instruction.opcode != Opcode.INVOKE_STATIC &&
                 instruction.opcode != Opcode.INVOKE_STATIC_RANGE
@@ -553,9 +568,11 @@ private fun Method.timelineModuleLazyHelpers(): List<Method> {
                     label = "NewX timeline module helper $reference",
                     candidates = owner.methods.filter { it.matchesMethodReference(reference) },
                 ) ?: continue
-            add(helper)
+            result += helper
+            queue.add(helper)
         }
     }
+    return result
 }
 
 private fun resolveTimelineModuleDividerOwner(builderMethod: Method): TimelineModuleDividerOwner {

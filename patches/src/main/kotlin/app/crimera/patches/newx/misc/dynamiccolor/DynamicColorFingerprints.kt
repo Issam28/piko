@@ -27,16 +27,12 @@ internal object HorizonThemePaletteProviderFingerprint : Fingerprint(
         opcode(Opcode.INVOKE_VIRTUAL),
         opcode(Opcode.MOVE_RESULT_OBJECT),
         opcode(Opcode.CHECK_CAST),
-        opcode(Opcode.SGET_OBJECT),
-        opcode(Opcode.INVOKE_VIRTUAL),
-        opcode(Opcode.MOVE_RESULT_OBJECT),
-        opcode(Opcode.CHECK_CAST),
     ),
 )
 
 /**
- * Finds the full NewX color-scale provider. DIM and LIGHTS_OUT intentionally share one
- * cached dark palette, so the first lazy cache is read twice before the standard cache.
+ * Finds the full NewX color-scale provider. Earlier builds read a shared dark cache twice before
+ * the standard cache (3 variants); 12.52 dropped DIM leaving 2 variants (LIGHTS_OUT and STANDARD).
  */
 internal object NewXDynamicColorPaletteProviderFingerprint : Fingerprint(
     definingClass = "Lcom/x/compose/core/",
@@ -47,9 +43,6 @@ internal object NewXDynamicColorPaletteProviderFingerprint : Fingerprint(
         opcode(Opcode.MOVE_RESULT),
         opcode(Opcode.AGET),
         opcode(Opcode.SGET_OBJECT),
-        opcode(Opcode.INVOKE_VIRTUAL),
-        opcode(Opcode.MOVE_RESULT_OBJECT),
-        opcode(Opcode.CHECK_CAST),
         opcode(Opcode.INVOKE_VIRTUAL),
         opcode(Opcode.MOVE_RESULT_OBJECT),
         opcode(Opcode.CHECK_CAST),

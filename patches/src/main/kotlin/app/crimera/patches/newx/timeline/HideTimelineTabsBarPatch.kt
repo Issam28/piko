@@ -43,12 +43,11 @@ private val TIMELINE_TABS_CALLBACK_PREFIX =
         FUNCTION_ONE_DESCRIPTOR,
         FUNCTION_ONE_DESCRIPTOR,
     )
-private val TIMELINE_TABS_TAIL =
+private val TIMELINE_TABS_TAIL_PREFIX =
     listOf(
         FUNCTION_ZERO_DESCRIPTOR,
         MODIFIER_DESCRIPTOR,
         COMPOSER_DESCRIPTOR,
-        INTEGER_DESCRIPTOR,
     )
 
 // Leading page parameters. The two renderer variants differ only by the presence of the pager
@@ -57,7 +56,8 @@ private val TIMELINE_TABS_TAIL =
 private val TIMELINE_TABS_LEADING_OBJECT_COUNTS = 1..2
 
 // Boolean flag slots between the callback prefix and the trailing group.
-private const val TIMELINE_TABS_FLAG_COUNT = 3
+private val TIMELINE_TABS_FLAG_COUNTS = 3..4
+private val TIMELINE_TABS_TRAILING_INT_COUNTS = 1..2
 
 private val TIMELINE_ADD_TAB_PARAMETERS =
     listOf(
@@ -174,16 +174,24 @@ private fun hasTimelineTabsParameters(
 
     val callbackStart = leadingObjects
     val flagStart = callbackStart + TIMELINE_TABS_CALLBACK_PREFIX.size
-    val flagEnd = flagStart + TIMELINE_TABS_FLAG_COUNT
-    val tailStart = parameters.size - TIMELINE_TABS_TAIL.size
-    // 12.50 inserted a `com.x.ui.common.tabs` style/config parameter between the boolean flags
-    // and the trailing `(Function0, Modifier, Composer, Int)` group on the pager-state variant.
-    val extraBetweenFlagsAndTail = tailStart - flagEnd
-    if (extraBetweenFlagsAndTail !in 0..1) return false
-    if (extraBetweenFlagsAndTail == 1 && !parameters[flagEnd].startsWith(COMMON_TABS_SCOPE)) return false
+    if (flagStart > parameters.size) return false
     if (parameters.subList(callbackStart, flagStart) != TIMELINE_TABS_CALLBACK_PREFIX) return false
-    if (parameters.subList(flagStart, flagEnd).any { it != BOOLEAN_DESCRIPTOR }) return false
-    return parameters.subList(tailStart, parameters.size) == TIMELINE_TABS_TAIL
+
+    val trailingIntCount = parameters.takeLastWhile { it == INTEGER_DESCRIPTOR }.size
+    if (trailingIntCount !in TIMELINE_TABS_TRAILING_INT_COUNTS) return false
+    val tailStart = parameters.size - trailingIntCount - TIMELINE_TABS_TAIL_PREFIX.size
+    if (tailStart < flagStart) return false
+    if (parameters.subList(tailStart, tailStart + TIMELINE_TABS_TAIL_PREFIX.size) != TIMELINE_TABS_TAIL_PREFIX) {
+        return false
+    }
+
+    val middle = parameters.subList(flagStart, tailStart)
+    val flagCount = middle.takeWhile { it == BOOLEAN_DESCRIPTOR }.size
+    if (flagCount !in TIMELINE_TABS_FLAG_COUNTS) return false
+    val extra = middle.drop(flagCount)
+    // 12.50+ inserts a `com.x.ui.common.tabs` style/config parameter between the boolean flags
+    // and the trailing `(Function0, Modifier, Composer, Int..)` group on the pager-state variant.
+    return extra.isEmpty() || (extra.size == 1 && extra.single().startsWith(COMMON_TABS_SCOPE))
 }
 
 private fun Instruction.isTimelineTabsComposeCall(): Boolean {

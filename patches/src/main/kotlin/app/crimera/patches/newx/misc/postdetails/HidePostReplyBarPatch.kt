@@ -20,6 +20,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
 import app.morphe.patcher.util.numberOfParameterRegisters
+import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.util.cloneMutable
@@ -55,6 +56,7 @@ internal data class MediaInlineComposerFactoryGate(
 internal fun resolveMediaInlineComposerFactoryGate(
     ownerType: String,
     instructions: List<Instruction>,
+    factoryParamRegisters: Set<Int> = emptySet(),
 ): MediaInlineComposerFactoryGate {
     val offsets = IntArray(instructions.size)
     var runningOffset = 0
@@ -94,7 +96,10 @@ internal fun resolveMediaInlineComposerFactoryGate(
                         ifIdx,
                         factoryReg,
                     )
-            }
+            } ||
+                factoryParamRegisters.any { paramReg ->
+                    instructions.valueReachesRegister(-1, paramReg, ifIdx, factoryReg)
+                }
         if (hasProvenFactoryLoad) {
             candidates += MediaInlineComposerFactoryGate(ifEqzIndex = ifIdx, factoryRegister = factoryReg)
         }
@@ -319,15 +324,30 @@ val newXHidePostReplyBarPatch =
             val mediaInit =
                 requireExactlyOne(
                     "NewX Media inline-composer-slot constructor",
-                    slotMatches.filter { it.classDef.type.startsWith("Lcom/x/media/") },
+                    slotMatches.filter {
+                        it.classDef.type.startsWith("Lcom/x/media/") ||
+                            it.originalMethod.parameterTypes.any { param ->
+                                param.toString().startsWith("Lcom/x/media/")
+                            }
+                    },
                 ) { it.classDef.type }
             val mediaOwner = mutableClassDefBy(mediaInit.classDef.type)
             val (expandedMediaInit, mediaSettingRegister) =
                 mediaOwner.expandWithReservedByteRegister(mediaInit.method)
+            val factoryParamRegisters =
+                buildSet {
+                    var reg = expandedMediaInit.p0Register + 1
+                    for (param in expandedMediaInit.parameterTypes) {
+                        val descriptor = param.toString()
+                        if (descriptor.startsWith(COMPOSER_PACKAGE_PREFIX)) add(reg)
+                        reg += if (descriptor == "J" || descriptor == "D") 2 else 1
+                    }
+                }
             val gate =
                 resolveMediaInlineComposerFactoryGate(
                     ownerType = mediaInit.classDef.type,
                     instructions = expandedMediaInit.instructions.toList(),
+                    factoryParamRegisters = factoryParamRegisters,
                 )
             if (gate.factoryRegister !in 0..15) {
                 throw PatchException(

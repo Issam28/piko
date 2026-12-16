@@ -28,6 +28,8 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 // unrelated settings screens (privacy/chats/notifications) share it, so the feature segment is
 // the discriminator and the premium-result shape below is the cardinality guard.
 private const val DISPLAY_SETTINGS_SCOPE = "/accessibility/display/"
+private const val X_PACKAGE_SCOPE = "Lcom/x/"
+private const val FUNCTION5_DESCRIPTOR = "Lkotlin/jvm/functions/Function5;"
 private const val FUNCTION6_DESCRIPTOR = "Lkotlin/jvm/functions/Function6;"
 private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
 private const val BOOLEAN_DESCRIPTOR = "Ljava/lang/Boolean;"
@@ -86,10 +88,25 @@ private fun premiumResultIndices(
             newLambda.getReference<TypeReference>()?.type == constructedType
     }
 
-private fun isDisplaySettingsStateCombiner(method: Method, classDef: ClassDef): Boolean {
-    if (!classDef.interfaces.contains(FUNCTION6_DESCRIPTOR)) return false
+private fun isDisplaySettingsStateCombiner(
+    method: Method,
+    classDef: ClassDef,
+    functionDescriptor: String,
+    requireScopeReference: Boolean = false,
+): Boolean {
+    if (!classDef.interfaces.contains(functionDescriptor)) return false
 
     val instructions = method.implementation?.instructions?.toList().orEmpty()
+    if (requireScopeReference) {
+        val referencesDisplaySettings =
+            instructions.any { instruction ->
+                val typeRef = instruction.getReference<TypeReference>()?.type
+                val methodRef = instruction.getReference<MethodReference>()?.definingClass
+                typeRef?.contains(DISPLAY_SETTINGS_SCOPE) == true ||
+                    methodRef?.contains(DISPLAY_SETTINGS_SCOPE) == true
+            }
+        if (!referencesDisplaySettings) return false
+    }
     return premiumResultIndices(instructions, classDef.type).isNotEmpty()
 }
 
@@ -97,7 +114,23 @@ private object NewXDisplaySettingsPremiumStateFingerprint : Fingerprint(
     definingClass = DISPLAY_SETTINGS_SCOPE,
     returnType = OBJECT_DESCRIPTOR,
     parameters = List(6) { OBJECT_DESCRIPTOR },
-    custom = { method, classDef -> isDisplaySettingsStateCombiner(method, classDef) },
+    custom = { method, classDef -> isDisplaySettingsStateCombiner(method, classDef, FUNCTION6_DESCRIPTOR) },
+)
+
+// 12.52 removed the Dim theme flow, shrinking the combiner to Function5 and allowing R8 to merge
+// it into a shared Function5 bridge outside /accessibility/display/.
+private object NewXDisplaySettingsPremiumState5Fingerprint : Fingerprint(
+    definingClass = X_PACKAGE_SCOPE,
+    returnType = OBJECT_DESCRIPTOR,
+    parameters = List(5) { OBJECT_DESCRIPTOR },
+    custom = { method, classDef ->
+        isDisplaySettingsStateCombiner(
+            method = method,
+            classDef = classDef,
+            functionDescriptor = FUNCTION5_DESCRIPTOR,
+            requireScopeReference = true,
+        )
+    },
 )
 
 /**
@@ -159,7 +192,11 @@ val newXUnlockColorCustomizationPatch =
         category("NewX patches")
 
         execute {
-            val matches = NewXDisplaySettingsPremiumStateFingerprint.scopedMatchAllOrNull().orEmpty()
+            val matches =
+                (
+                    NewXDisplaySettingsPremiumStateFingerprint.scopedMatchAllOrNull().orEmpty() +
+                        NewXDisplaySettingsPremiumState5Fingerprint.scopedMatchAllOrNull().orEmpty()
+                ).distinctBy { it.originalMethod.toString() }
             if (matches.size != 1) {
                 throw PatchException(
                     "Expected one NewX display-settings state combiner, found ${matches.size}: " +

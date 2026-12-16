@@ -680,6 +680,13 @@ private fun Method.hasInlineActionCollectionResultFlow(
         }
 
         if (
+            instruction.opcode == Opcode.NEW_INSTANCE &&
+                instruction.getReference<TypeReference>()?.type == elementType
+        ) {
+            (instruction as? OneRegisterInstruction)?.registerA?.let { valueRegisters += it }
+        }
+
+        if (
             reference != null &&
                 reference.returnType == elementType &&
                 arguments.any { it in valueRegisters }
