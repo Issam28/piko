@@ -39,8 +39,10 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 private const val INLINE_COMPOSER_SLOT_TAG = "inline-composer-slot"
 private const val SLOT_NAVIGATION_PREFIX = "Lcom/arkivanov/decompose/router/slot/"
 private const val COMPOSER_PACKAGE_PREFIX = "Lcom/x/composer/"
+private const val LAZY_DESCRIPTOR = "Lkotlin/Lazy;"
 private const val FUNCTION1_DESCRIPTOR = "Lkotlin/jvm/functions/Function1;"
 private const val FUNCTION2_DESCRIPTOR = "Lkotlin/jvm/functions/Function2;"
+private val GOTO_OPCODES = setOf(Opcode.GOTO, Opcode.GOTO_16, Opcode.GOTO_32)
 
 private val inlineComposerSlotFingerprint =
     Fingerprint(
@@ -51,6 +53,7 @@ private val inlineComposerSlotFingerprint =
 internal data class MediaInlineComposerFactoryGate(
     val ifEqzIndex: Int,
     val factoryRegister: Int,
+    val skipToOffsetCount: Int? = null,
 )
 
 internal fun resolveMediaInlineComposerFactoryGate(
@@ -105,8 +108,88 @@ internal fun resolveMediaInlineComposerFactoryGate(
         }
     }
 
+    if (candidates.isEmpty()) {
+        // 12.53 wraps the minimal-composer factory in Kotlin Lazy and guards slot creation with
+        // an optional lean-gallery flag + `Lazy.getValue() != null` jumping into the slot block,
+        // with fall-through to the native null-slot bypass (`goto` past "inline-composer-slot").
+        for (ifIdx in 2 until stringIndex) {
+            val ifInsn = instructions[ifIdx]
+            if (ifInsn.opcode != Opcode.IF_NEZ) continue
+            val targetOffset = offsets[ifIdx] + (ifInsn as OffsetInstruction).codeOffset
+            if (targetOffset <= offsets[ifIdx] || targetOffset > offsets[stringIndex]) continue
+
+            val resultReg = (ifInsn as OneRegisterInstruction).registerA
+            val moveResult = instructions[ifIdx - 1]
+            if (moveResult.opcode != Opcode.MOVE_RESULT_OBJECT ||
+                (moveResult as OneRegisterInstruction).registerA != resultReg
+            ) {
+                continue
+            }
+
+            val lazyCall = instructions[ifIdx - 2]
+            if (lazyCall.opcode != Opcode.INVOKE_INTERFACE && lazyCall.opcode != Opcode.INVOKE_INTERFACE_RANGE) {
+                continue
+            }
+            val lazyMethod = (lazyCall as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+            if (lazyMethod.definingClass != LAZY_DESCRIPTOR ||
+                lazyMethod.name != "getValue" ||
+                lazyMethod.parameterTypes.isNotEmpty() ||
+                lazyMethod.returnType != "Ljava/lang/Object;"
+            ) {
+                continue
+            }
+            val lazyReceiverReg =
+                when (lazyCall) {
+                    is FiveRegisterInstruction -> lazyCall.registerC
+                    is RegisterRangeInstruction -> lazyCall.startRegister
+                    else -> continue
+                }
+            val hasProvenLazyField =
+                (0 until ifIdx - 2).any { igetIdx ->
+                    val iget = instructions[igetIdx]
+                    if (iget.opcode != Opcode.IGET_OBJECT) return@any false
+                    val field = (iget as? ReferenceInstruction)?.reference as? FieldReference ?: return@any false
+                    field.definingClass == ownerType &&
+                        field.type == LAZY_DESCRIPTOR &&
+                        instructions.valueReachesRegister(
+                            igetIdx,
+                            (iget as TwoRegisterInstruction).registerA,
+                            ifIdx - 2,
+                            lazyReceiverReg,
+                        )
+                }
+            if (!hasProvenLazyField) continue
+
+            val targetIndex = offsets.indexOf(targetOffset)
+            if (targetIndex <= ifIdx + 1) continue
+            val nullBranchSkipsSlot =
+                (ifIdx + 1 until targetIndex).any { branchIdx ->
+                    val branchInsn = instructions[branchIdx]
+                    branchInsn.opcode in GOTO_OPCODES &&
+                        offsets[branchIdx] + (branchInsn as OffsetInstruction).codeOffset > offsets[stringIndex]
+                }
+            if (!nullBranchSkipsSlot) continue
+
+            val hookIndex =
+                if (ifIdx >= 3 &&
+                    instructions[ifIdx - 3].opcode == Opcode.IF_NEZ &&
+                    offsets[ifIdx - 3] + (instructions[ifIdx - 3] as OffsetInstruction).codeOffset == targetOffset
+                ) {
+                    ifIdx - 3
+                } else {
+                    ifIdx - 2
+                }
+            candidates +=
+                MediaInlineComposerFactoryGate(
+                    ifEqzIndex = hookIndex,
+                    factoryRegister = -1,
+                    skipToOffsetCount = (ifIdx + 1) - hookIndex,
+                )
+        }
+    }
+
     return requireExactlyOne("NewX media inline-composer factory gate", candidates.distinct()) {
-        "ifEqzIndex=${it.ifEqzIndex}, reg=v${it.factoryRegister}"
+        "ifEqzIndex=${it.ifEqzIndex}, reg=v${it.factoryRegister}, skip=${it.skipToOffsetCount}"
     }
 }
 
@@ -349,22 +432,37 @@ val newXHidePostReplyBarPatch =
                     instructions = expandedMediaInit.instructions.toList(),
                     factoryParamRegisters = factoryParamRegisters,
                 )
-            if (gate.factoryRegister !in 0..15) {
-                throw PatchException(
-                    "Media inline-composer factory register out of 4-bit range: v${gate.factoryRegister}",
-                )
-            }
-            expandedMediaInit.insertHook(index = gate.ifEqzIndex, relocateBranchTargets = true) {
-                constString(mediaSettingRegister, hidePostReplyBar.id)
-                invokeStatic(
-                    methodReference(
-                        "$SETTINGS_REGISTRY_DESCRIPTOR->getBooleanOrDefault(Ljava/lang/String;)Z",
-                    ),
-                    mediaSettingRegister,
-                )
-                moveResult(mediaSettingRegister, "Z")
-                ifEqz(mediaSettingRegister, Target.Original)
-                constInt(gate.factoryRegister, 0)
+            val skipToOffsetCount = gate.skipToOffsetCount
+            if (skipToOffsetCount != null) {
+                expandedMediaInit.insertHook(index = gate.ifEqzIndex, relocateBranchTargets = true) {
+                    constString(mediaSettingRegister, hidePostReplyBar.id)
+                    invokeStatic(
+                        methodReference(
+                            "$SETTINGS_REGISTRY_DESCRIPTOR->getBooleanOrDefault(Ljava/lang/String;)Z",
+                        ),
+                        mediaSettingRegister,
+                    )
+                    moveResult(mediaSettingRegister, "Z")
+                    ifNez(mediaSettingRegister, Target.AfterOriginal(skipToOffsetCount))
+                }
+            } else {
+                if (gate.factoryRegister !in 0..15) {
+                    throw PatchException(
+                        "Media inline-composer factory register out of 4-bit range: v${gate.factoryRegister}",
+                    )
+                }
+                expandedMediaInit.insertHook(index = gate.ifEqzIndex, relocateBranchTargets = true) {
+                    constString(mediaSettingRegister, hidePostReplyBar.id)
+                    invokeStatic(
+                        methodReference(
+                            "$SETTINGS_REGISTRY_DESCRIPTOR->getBooleanOrDefault(Ljava/lang/String;)Z",
+                        ),
+                        mediaSettingRegister,
+                    )
+                    moveResult(mediaSettingRegister, "Z")
+                    ifEqz(mediaSettingRegister, Target.Original)
+                    constInt(gate.factoryRegister, 0)
+                }
             }
         }
     }

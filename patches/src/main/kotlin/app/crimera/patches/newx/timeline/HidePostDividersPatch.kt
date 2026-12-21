@@ -65,11 +65,14 @@ private object NewXPostDividerHelperFingerprint : Fingerprint(
 )
 
 /** The boolean must guard only the Material divider after the captured content was rendered. */
-internal fun Method.isPostDividerContentHelper(): Boolean {
-    if (!AccessFlags.STATIC.isSet(accessFlags) || returnType != "V") return false
+internal fun Method.isPostDividerContentHelper(): Boolean =
+    postDividerVisibilityParameterIndex() != null
+
+private fun Method.postDividerVisibilityParameterIndex(): Int? {
+    if (!AccessFlags.STATIC.isSet(accessFlags) || returnType != "V") return null
     val parameters = parameterDescriptors()
     if (parameters.count { it == MODIFIER_DESCRIPTOR } != 1 ||
-        parameters.count { it == "Z" } != 1 ||
+        parameters.count { it == "Z" } !in 1..2 ||
         parameters.count { it == COMPOSER_DESCRIPTOR } != 1 ||
         parameters.count { it.startsWith(COMPOSE_RUNTIME_INTERNAL_SCOPE) } != 1 ||
         parameters.none { it == INSETS_DESCRIPTOR } ||
@@ -77,12 +80,11 @@ internal fun Method.isPostDividerContentHelper(): Boolean {
             it !in setOf(MODIFIER_DESCRIPTOR, "Z", COMPOSER_DESCRIPTOR, INSETS_DESCRIPTOR) &&
                 !it.startsWith(COMPOSE_RUNTIME_INTERNAL_SCOPE)
         }
-    ) return false
-    val implementation = implementation ?: return false
+    ) return null
+    val implementation = implementation ?: return null
     val code = instructions.toList()
     val parameterStart = implementation.registerCount - parameters.size
     val contentRegister = parameterStart + parameters.indexOfFirst { it.startsWith(COMPOSE_RUNTIME_INTERNAL_SCOPE) }
-    val visibleRegister = parameterStart + parameters.indexOf("Z")
     val contentCalls = code.indices.filter { index ->
         val call = code[index].getReference<MethodReference>() ?: return@filter false
         call.definingClass.startsWith(COMPOSE_RUNTIME_INTERNAL_SCOPE) &&
@@ -93,22 +95,29 @@ internal fun Method.isPostDividerContentHelper(): Boolean {
                 code.valueReachesRegister(-1, contentRegister, index, it)
             } == true
     }
-    if (contentCalls.size != 1) return false
+    if (contentCalls.size != 1) return null
     val dividers = code.indices.filter { code[it].isMaterial3DividerCall() }
-    if (dividers.size != 1) return false
-    val contentIndex = contentCalls.single()
-    val dividerIndex = dividers.single()
+    if (dividers.size != 1) return null
+    val contentIndex = requireExactlyOne("NewX post divider content call", contentCalls)
+    val dividerIndex = requireExactlyOne("NewX post divider Material3 call", dividers)
     val addresses = code.runningFold(0) { offset, instruction -> offset + instruction.codeUnits }
-    return code.indices.count { index ->
-        val branch = code[index]
-        index > contentIndex && index < dividerIndex && branch.opcode == Opcode.IF_EQZ &&
-            (branch as? OneRegisterInstruction)?.registerA == visibleRegister &&
-            code.take(index).none { it.destinationRegisterOrNull() == visibleRegister } &&
-            (branch as? OffsetInstruction)?.let {
-                val target = addresses[index] + it.codeOffset
-                target > addresses[dividerIndex] && target in addresses.dropLast(1)
-            } == true
-    } == 1
+    val matchingVisibilityParams =
+        parameters.indices.filter { paramIndex ->
+            if (parameters[paramIndex] != "Z") return@filter false
+            val visibleRegister = parameterStart + paramIndex
+            code.indices.count { index ->
+                val branch = code[index]
+                index > contentIndex && index < dividerIndex && branch.opcode == Opcode.IF_EQZ &&
+                    (branch as? OneRegisterInstruction)?.registerA == visibleRegister &&
+                    code.take(index).none { it.destinationRegisterOrNull() == visibleRegister } &&
+                    (branch as? OffsetInstruction)?.let {
+                        val target = addresses[index] + it.codeOffset
+                        target > addresses[dividerIndex] && target in addresses.dropLast(1)
+                    } == true
+            } == 1
+        }
+    if (matchingVisibilityParams.size != 1) return null
+    return requireExactlyOne("NewX post divider visibility parameter", matchingVisibilityParams)
 }
 
 /** The reply facepile draws another connector behind the stacked reply avatars. */
@@ -419,10 +428,10 @@ private fun patchPostDividerHelper(
         "NewX post divider helper modifier parameter",
         parameterTypes.indices.filter { parameterTypes[it] == MODIFIER_DESCRIPTOR },
     )
-    val showDividerRegister = method.p0Register + requireExactlyOne(
-        "NewX post divider helper visibility parameter",
-        parameterTypes.indices.filter { parameterTypes[it] == "Z" },
-    )
+    val visibilityParamIndex =
+        method.postDividerVisibilityParameterIndex()
+            ?: throw PatchException("NewX post divider helper visibility parameter was not found: $method")
+    val showDividerRegister = method.p0Register + visibilityParamIndex
     if (modifierRegister > 255 || showDividerRegister > 255) {
         throw PatchException(
             "NewX post divider helper parameters exceed bytecode register limits: " +

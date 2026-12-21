@@ -74,6 +74,7 @@ import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
 private const val PALETTE_CONSTRUCTOR_PARAMETERS = "ZJJJJJJJJJJJJJJJJJ"
+private const val PALETTE_CONSTRUCTOR_PARAMETERS_NO_IS_LIGHT = "JJJJJJJJJJJJJJJJJ"
 private const val PALETTE_COLOR_COUNT = 17
 private const val ACCENT_TONE_COUNT = 13
 private const val COLOR_SCALE_COUNT = 10
@@ -201,8 +202,11 @@ private data class PaletteAllocation(
 private data class PaletteConstructorContract(
     val primaryReference: String,
     val defaultArgumentReferences: Set<String>,
+    val hasIsLightParameter: Boolean,
 ) {
     val acceptedReferences: Set<String> = defaultArgumentReferences + primaryReference
+    val firstColorOffset: Int get() = if (hasIsLightParameter) 2 else 1
+    val registerCount: Int get() = firstColorOffset + PALETTE_COLOR_COUNT * 2
 }
 
 private data class PaletteConstructor(
@@ -210,6 +214,7 @@ private data class PaletteConstructor(
     val instruction: RegisterRangeInstruction,
     val reference: String,
     val usesDefaultArguments: Boolean,
+    val hasIsLightParameter: Boolean,
 )
 
 private data class FactoryAllocation(
@@ -331,14 +336,21 @@ val dynamicColorPatch =
 private fun resolvePaletteConstructorReference(paletteDescriptor: String): PaletteConstructorContract {
     val paletteClass = mutableClassDefBy(paletteDescriptor)
     val constructors = paletteClass.methods.filter { method ->
-        method.name == "<init>" && method.returnType == "V" &&
-            method.parameterTypes.joinToString("") == PALETTE_CONSTRUCTOR_PARAMETERS
+        if (method.name != "<init>" || method.returnType != "V") return@filter false
+        val params = method.parameterTypes.joinToString("")
+        params == PALETTE_CONSTRUCTOR_PARAMETERS || params == PALETTE_CONSTRUCTOR_PARAMETERS_NO_IS_LIGHT
     }
     val primary = requireExactlyOne("NewX Horizon palette constructor", constructors)
     val primaryReference = primary.toString()
-    val defaultArgumentConstructors = paletteClass.methods.filter { method ->
-        method.isDefaultPaletteConstructorAdapter(primaryReference)
-    }
+    val hasIsLightParameter = primary.parameterTypes.firstOrNull()?.toString() == "Z"
+    val defaultArgumentConstructors =
+        if (hasIsLightParameter) {
+            paletteClass.methods.filter { method ->
+                method.isDefaultPaletteConstructorAdapter(primaryReference)
+            }
+        } else {
+            emptyList()
+        }
     val defaultArgumentConstructor = requireAtMostOne(
         "NewX Horizon default-argument palette constructor",
         defaultArgumentConstructors,
@@ -346,6 +358,7 @@ private fun resolvePaletteConstructorReference(paletteDescriptor: String): Palet
     return PaletteConstructorContract(
         primaryReference = primaryReference,
         defaultArgumentReferences = setOfNotNull(defaultArgumentConstructor?.toString()),
+        hasIsLightParameter = hasIsLightParameter,
     )
 }
 
@@ -781,11 +794,15 @@ private fun resolveFactory(
         kind = kind,
         constructorContract = constructorContract,
     )
-    val isLight = invoke.resolvePaletteIsLight(paletteAllocation, constructorContract)
-    if (isLight != kind.isLight) {
-        throw PatchException(
-            "NewX ${kind.name} palette branch has unexpected isLight=$isLight: $invoke",
-        )
+    if (constructorContract.hasIsLightParameter) {
+        val isLight = invoke.resolvePaletteIsLight(paletteAllocation, constructorContract)
+        if (isLight != kind.isLight) {
+            throw PatchException(
+                "NewX ${kind.name} palette branch has unexpected isLight=$isLight: $invoke",
+            )
+        }
+    } else {
+        invoke.resolvePaletteConstructor(paletteAllocation, constructorContract)
     }
     return ResolvedFactory(kind, invoke, paletteAllocation)
 }
@@ -1023,11 +1040,12 @@ private fun MutableMethod.resolvePaletteConstructor(
     val expectedRegisterCount = 1 + reference.parameterTypes.sumOf { parameter ->
         if (parameter.toString() in setOf("J", "D")) 2 else 1
     }
-    if (range.registerCount != expectedRegisterCount || reference.parameterTypes.firstOrNull()?.toString() != "Z") {
+    if (range.registerCount != expectedRegisterCount ||
+        (constructorContract.hasIsLightParameter && reference.parameterTypes.firstOrNull()?.toString() != "Z")
+    ) {
         throw PatchException(
             "NewX palette constructor ${reference} has an unexpected register shape: " +
-                "expected $expectedRegisterCount registers beginning with isLight, found " +
-                "${range.registerCount}: $this",
+                "expected $expectedRegisterCount registers, found ${range.registerCount}: $this",
         )
     }
     return PaletteConstructor(
@@ -1035,6 +1053,7 @@ private fun MutableMethod.resolvePaletteConstructor(
         instruction = range,
         reference = reference.toString(),
         usesDefaultArguments = reference.toString() in constructorContract.defaultArgumentReferences,
+        hasIsLightParameter = constructorContract.hasIsLightParameter,
     )
 }
 
@@ -1699,7 +1718,7 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
         val constructors = schemeClass.methods.filter { method ->
             method.name == "<init>" &&
                 method.returnType == "V" &&
-                method.parameterTypes.firstOrNull()?.toString() == "J" &&
+                method.firstColorMaskBit() != null &&
                 method.assignsFirstColorParameter(field)
         }
         val constructor =
@@ -1710,6 +1729,10 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
                 schemeResolution += "$field: no first-color constructor"
                 return@filter false
             }
+        val firstColorMaskBit = constructor.firstColorMaskBit() ?: run {
+            schemeResolution += "$field: missing first-color mask bit"
+            return@filter false
+        }
 
         val classInitializers = schemeClass.methods.filter { method ->
             method.name == "<clinit>" &&
@@ -1728,6 +1751,7 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
         val darkConstructionCount = classInitializer.findDarkSchemeConstructions(
             schemeClass.type,
             darkSchemeEntryConstructors(schemeClass.methods, constructor),
+            firstColorMaskBit,
         ).size == 1
         schemeResolution += "$field: singleton shape=$darkConstructionCount"
         darkConstructionCount
@@ -1748,10 +1772,13 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
             schemeClass.methods.filter { method ->
                 method.name == "<init>" &&
                     method.returnType == "V" &&
-                    method.parameterTypes.firstOrNull()?.toString() == "J" &&
+                    method.firstColorMaskBit() != null &&
                     method.assignsFirstColorParameter(backgroundField)
             },
         )
+    val firstColorMaskBit =
+        constructor.firstColorMaskBit()
+            ?: throw PatchException("NewX XDS scheme constructor has no first-color mask bit: $constructor")
     val classInitializer =
         requireExactlyOne(
             "NewX XDS scheme static initializer",
@@ -1765,6 +1792,7 @@ private fun patchXdsChromeBackground(): Pair<MutableMethod, FieldReference> {
         classInitializer.findDarkSchemeConstructions(
             schemeClass.type,
             darkSchemeEntryConstructors(schemeClass.methods, constructor),
+            firstColorMaskBit,
         )
     val darkConstruction =
         requireExactlyOne(
@@ -2355,9 +2383,21 @@ private data class XdsDarkConstruction(
     val inEntryConstructor: Method? = null,
 )
 
+/**
+ * Returns the Kotlin default-parameter bit mask for the scheme's first color parameter (`1` when
+ * the color is parameter 0, or `2` when a leading `isLight: Boolean` parameter precedes it).
+ */
+private fun Method.firstColorMaskBit(): Int? {
+    val first = parameterTypes.firstOrNull()?.toString() ?: return null
+    if (first == "J") return 1
+    if (first == "Z" && parameterTypes.getOrNull(1)?.toString() == "J") return 2
+    return null
+}
+
 private fun Method.findDarkSchemeConstructions(
     schemeDescriptor: String,
     constructors: Collection<Method>,
+    firstColorMaskBit: Int = 1,
 ): List<XdsDarkConstruction> {
     val instructions = implementation?.instructions?.toList() ?: return emptyList()
 
@@ -2372,7 +2412,7 @@ private fun Method.findDarkSchemeConstructions(
         val constructorParameters = constructor.parameterTypes.map(CharSequence::toString)
         val firstMaskIndex = constructorParameters.indexOfFirst { parameter -> parameter == "I" }
         val firstParam = constructorParameters.firstOrNull()
-        if (firstMaskIndex < 0 || !constructor.hasFirstColorDefaultMaskBit()) return@mapNotNull null
+        if (firstMaskIndex < 0 || !constructor.hasFirstColorDefaultMaskBit(firstColorMaskBit)) return@mapNotNull null
         if (reference.definingClass != schemeDescriptor ||
             reference.returnType != "V" ||
             firstParam !in setOf("J", "I")
@@ -2388,7 +2428,7 @@ private fun Method.findDarkSchemeConstructions(
             constructorParameters.take(firstMaskIndex).sumOf(String::registerWidth)
         val maskValue = instructions.resolveIntegerLiteralOnCurrentPath(indexed.index, maskRegister)
             ?: return@mapNotNull null
-        if ((maskValue and 1) != 0) return@mapNotNull null
+        if ((maskValue and firstColorMaskBit) != 0) return@mapNotNull null
 
         val nextInstruction = instructions.getOrNull(indexed.index + 1) ?: return@mapNotNull null
         val singletonField = nextInstruction.getReference<FieldReference>() ?: return@mapNotNull null
@@ -2412,13 +2452,13 @@ private fun Method.findDarkSchemeConstructions(
             }
             XdsDarkConstruction(indexed.index, colorRegister)
         } else {
-            val inlined = constructor.findInlinedDarkFirstColorLoad() ?: return@mapNotNull null
+            val inlined = constructor.findInlinedDarkFirstColorLoad(firstColorMaskBit) ?: return@mapNotNull null
             XdsDarkConstruction(inlined.first + 1, inlined.second, inEntryConstructor = constructor)
         }
     }
 }
 
-private fun Method.findInlinedDarkFirstColorLoad(): Pair<Int, Int>? {
+private fun Method.findInlinedDarkFirstColorLoad(firstColorMaskBit: Int = 1): Pair<Int, Int>? {
     val body = implementation ?: return null
     val instructions = body.instructions.toList()
     val parameters = parameterTypes.map(CharSequence::toString)
@@ -2440,7 +2480,7 @@ private fun Method.findInlinedDarkFirstColorLoad(): Pair<Int, Int>? {
             }
             val and = instruction as? TwoRegisterInstruction ?: return@mapNotNull null
             val literal = instruction as? NarrowLiteralInstruction ?: return@mapNotNull null
-            if (literal.narrowLiteral != 1) return@mapNotNull null
+            if (literal.narrowLiteral != firstColorMaskBit) return@mapNotNull null
             val branch = instructions.getOrNull(index + 1) as? OffsetInstruction ?: return@mapNotNull null
             if (branch.opcode != Opcode.IF_EQZ ||
                 (branch as? OneRegisterInstruction)?.registerA != and.registerA
@@ -2494,7 +2534,7 @@ private fun MethodReference.isSameConstructorAs(method: Method): Boolean =
 
 private val DIRECT_INVOKE_OPCODES = setOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE)
 
-private fun Method.hasFirstColorDefaultMaskBit(): Boolean {
+private fun Method.hasFirstColorDefaultMaskBit(firstColorMaskBit: Int = 1): Boolean {
     val implementation = implementation ?: return false
     val instructions = implementation.instructions.toList()
     val parameters = parameterTypes.map(CharSequence::toString)
@@ -2512,7 +2552,7 @@ private fun Method.hasFirstColorDefaultMaskBit(): Boolean {
         }
         val and = instruction as? TwoRegisterInstruction ?: return@any false
         val literal = instruction as? NarrowLiteralInstruction ?: return@any false
-        if (literal.narrowLiteral != 1) return@any false
+        if (literal.narrowLiteral != firstColorMaskBit) return@any false
         val branch = instructions.getOrNull(index + 1) ?: return@any false
         if (branch.opcode != Opcode.IF_EQZ ||
             (branch as? OneRegisterInstruction)?.registerA != and.registerA
@@ -2592,7 +2632,8 @@ private fun Method.assignsFirstColorParameter(field: FieldReference): Boolean {
     val (index, instruction) = fieldWrites.single()
     val storedColorRegister = (instruction as? TwoRegisterInstruction)?.registerA ?: return false
     val firstParameterRegister =
-        implementation.registerCount - parameterTypes.sumOf { it.toString().registerWidth() }
+        implementation.registerCount - parameterTypes.sumOf { it.toString().registerWidth() } +
+            if (parameterTypes.firstOrNull()?.toString() == "Z") 1 else 0
     if (storedColorRegister == firstParameterRegister) return true
 
     val latestStoredColorWrite = instructions.take(index)
@@ -3223,23 +3264,26 @@ private fun MutableMethod.injectDynamicPalette(
         index = allocation.index,
         relocateBranchTargets = true,
     ) {
-        emitDynamicPaletteGuard(kind, paletteDescriptor, constructorContract.primaryReference)
+        emitDynamicPaletteGuard(kind, paletteDescriptor, constructorContract)
     }
 }
 
 private fun Block.emitDynamicPaletteGuard(
     kind: PaletteKind,
     paletteDescriptor: String,
-    constructorReference: String,
+    constructorContract: PaletteConstructorContract,
 ) {
     val originalLabel = "piko_newx_dynamic_color_original_${kind.name.lowercase()}"
     invokeStatic(methodReference(PALETTE_IS_ENABLED_METHOD))
     moveResult(36, "Z")
     ifEqz(36, Target.Local(originalLabel))
     newInstance(0, paletteDescriptor)
-    constInt(1, if (kind.isLight) 1 else 0)
+    if (constructorContract.hasIsLightParameter) {
+        constInt(1, if (kind.isLight) 1 else 0)
+    }
+    val firstColorRegister = constructorContract.firstColorOffset
     repeat(PALETTE_COLOR_COUNT) { token ->
-        val colorRegister = 2 + token * 2
+        val colorRegister = firstColorRegister + token * 2
         constInt(colorRegister, token)
         invokeStatic(
             methodReference("$DYNAMIC_COLOR_PALETTE_DESCRIPTOR->${kind.helperMethod}(I)J"),
@@ -3248,8 +3292,8 @@ private fun Block.emitDynamicPaletteGuard(
         moveResult(colorRegister, "J")
     }
     invokeDirect(
-        methodReference(constructorReference),
-        *IntArray(PALETTE_CONSTRUCTOR_REGISTER_COUNT) { register -> register },
+        methodReference(constructorContract.primaryReference),
+        *IntArray(constructorContract.registerCount) { register -> register },
     )
     returnObject(0)
     label(originalLabel)
@@ -3309,8 +3353,9 @@ private fun Block.appendBackgroundColors(
     constructor: PaletteConstructor,
     colors: Map<Int, Long>,
 ) {
+    val firstColorOffset = if (constructor.hasIsLightParameter) 2 else 1
     colors.toSortedMap().forEach { (token, color) ->
-        val colorRegister = constructor.instruction.startRegister + 2 + token * 2
+        val colorRegister = constructor.instruction.startRegister + firstColorOffset + token * 2
         constLong(colorRegister, color)
     }
 }

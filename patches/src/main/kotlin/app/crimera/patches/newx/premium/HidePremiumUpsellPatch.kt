@@ -138,23 +138,24 @@ private object NewXHomeTabbedScaffoldClassFingerprint : Fingerprint(
  * parameter is the discriminator, and nulling that parameter is the mutation contract: the
  * header's only branch on it renders the upsell chip.
  */
-private object NewXHomeNavUpsellComposableFingerprint : Fingerprint(
-    classFingerprint = NewXHomeTabbedScaffoldClassFingerprint,
-    returnType = "V",
-    custom = { method, _ ->
-        val parameters = method.parameterDescriptors()
-        parameters.hasComposeShape(
-            required =
-                listOf(
-                    "Landroidx/compose/ui/Modifier;",
-                    "Landroidx/compose/runtime/Composer;",
-                ),
-            last = "I",
-            objectFirst = true,
-        ) &&
-            homeNavStateParameterIndex(parameters) != null
-    },
-)
+private fun newXHomeNavUpsellComposableFingerprint(definingClass: String) =
+    Fingerprint(
+        definingClass = definingClass,
+        returnType = "V",
+        custom = { method, _ ->
+            val parameters = method.parameterDescriptors()
+            parameters.hasComposeShape(
+                required =
+                    listOf(
+                        "Landroidx/compose/ui/Modifier;",
+                        "Landroidx/compose/runtime/Composer;",
+                    ),
+                last = "I",
+                objectFirst = true,
+            ) &&
+                homeNavStateParameterIndex(parameters) != null
+        },
+    )
 
 private fun MutableMethod.disabledUpsellField(startIndex: Int): FieldReference {
     val candidates =
@@ -212,7 +213,21 @@ val hidePremiumUpsellPatch =
             )
 
         execute {
-            val composeMatches = NewXHomeNavUpsellComposableFingerprint.scopedMatchAllOrNull().orEmpty()
+            val scaffoldClass =
+                requireAtMostOne(
+                    label = "NewX home tabbed scaffold class",
+                    candidates =
+                        NewXHomeTabbedScaffoldClassFingerprint.scopedMatchAllOrNull()
+                            .orEmpty()
+                            .map { it.originalClassDef.type }
+                            .distinct(),
+                )
+            val composeMatches =
+                if (scaffoldClass != null) {
+                    newXHomeNavUpsellComposableFingerprint(scaffoldClass).scopedMatchAllOrNull().orEmpty()
+                } else {
+                    emptyList()
+                }
             if (composeMatches.isNotEmpty()) {
                 val composeMatch =
                     requireExactlyOne(

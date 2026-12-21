@@ -1108,8 +1108,9 @@ private fun resolveNativePhotoViewerTarget(
                     .filter { method ->
                         if (method.name != "<init>") return@filter false
                         val parameters = method.parameterTypes.map(CharSequence::toString)
-                        // Semantic prefix + trailing default-mask int; auxiliary primitive
-                        // parameters (e.g. the Boolean added in 12.41) are adapted, not matched.
+                        // Semantic prefix + trailing default-mask int; auxiliary single-slot
+                        // parameters (e.g. Booleans in 12.41+, nullable profileImageVariants in
+                        // 12.53+) are adapted to 0/null at the call site, not matched by position.
                         parameters.size >= 7 &&
                             parameters[0] == JAVA_LIST &&
                             parameters[1] == INT_DESCRIPTOR &&
@@ -1118,7 +1119,9 @@ private fun resolveNativePhotoViewerTarget(
                             parameters[4] == STRING &&
                             parameters[5] == STRING &&
                             parameters.last() == INT_DESCRIPTOR &&
-                            parameters.subList(6, parameters.size - 1).all { it in INT_LIKE_PRIMITIVES }
+                            parameters.subList(6, parameters.size - 1).all {
+                                it in INT_LIKE_PRIMITIVES || it.startsWith("L")
+                            }
                     }
                     .forEach { constructor ->
                         add(routeClass to constructor)

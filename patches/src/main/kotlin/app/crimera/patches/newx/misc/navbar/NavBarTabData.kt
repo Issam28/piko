@@ -433,6 +433,23 @@ internal fun resolveNavBarItemContent(tabData: NewXNavBarTabData): NavBarItemCon
                     ),
                 ),
             ).matchAllOrNull().orEmpty(),
+            // 12.53 prepended a layout/style object and swapped (String, Icon) before tab-data.
+            Fingerprint(
+                filters = listOf(
+                    methodCall(
+                        parameters = listOf(
+                            "L",
+                            STRING_DESCRIPTOR,
+                            ICONS_DESCRIPTOR_PREFIX,
+                            tabData.tabDataValueType,
+                            "J",
+                            COMPOSER_DESCRIPTOR,
+                            "I",
+                        ),
+                        returnType = "V",
+                    ),
+                ),
+            ).matchAllOrNull().orEmpty(),
         ).flatten().distinctBy { it.originalMethod.toString() }
     if (rendererCalls.isEmpty()) {
         throw PatchException("NewX navigation bar item renderer call was not found for ${tabData.tabDataValueType}")
@@ -589,14 +606,27 @@ private fun MutableMethod.resolveDirectNavBarContent(
     }
     val callRegisters = call.registersUsed
     val rendererParams = renderer.parameterTypes.map(CharSequence::toString)
+    val iconParamIndex = requireExactlyOne(
+        "NewX direct navigation bar renderer icon parameter in $renderer",
+        rendererParams.indices.filter { rendererParams[it].startsWith(ICONS_DESCRIPTOR_PREFIX) },
+    )
+    val labelParamIndex = requireExactlyOne(
+        "NewX direct navigation bar renderer label parameter in $renderer",
+        rendererParams.indices.filter { rendererParams[it] == STRING_DESCRIPTOR },
+    )
     val tabDataParamIndex = requireExactlyOne(
         "NewX direct navigation bar renderer tab-data parameter in $renderer",
         rendererParams.indices.filter { rendererParams[it] == tabData.tabDataValueType },
     )
-    val tabDataSlot = rendererParams.take(tabDataParamIndex).sumOf { if (it == "J" || it == "D") 2 else 1 }
-    if (callRegisters.size <= maxOf(2, tabDataSlot)) {
+    fun slotOf(paramIndex: Int): Int =
+        rendererParams.take(paramIndex).sumOf { if (it == "J" || it == "D") 2 else 1 }
+    val iconSlot = slotOf(iconParamIndex)
+    val labelSlot = slotOf(labelParamIndex)
+    val tabDataSlot = slotOf(tabDataParamIndex)
+    val maxRequiredSlot = maxOf(iconSlot, labelSlot, tabDataSlot)
+    if (callRegisters.size <= maxRequiredSlot) {
         throw PatchException(
-            "NewX direct navigation bar renderer passes ${callRegisters.size} registers, expected slot $tabDataSlot",
+            "NewX direct navigation bar renderer passes ${callRegisters.size} registers, expected slot $maxRequiredSlot",
         )
     }
     val parameterDescriptors = parameterTypes.map(CharSequence::toString)
@@ -607,7 +637,7 @@ private fun MutableMethod.resolveDirectNavBarContent(
         throw PatchException("NewX direct navigation tab is no longer live at its renderer in $this")
     }
 
-    val iconType = renderer.parameterTypes.first().toString()
+    val iconType = rendererParams[iconParamIndex]
     val iconCalls = code.withIndex().mapNotNull { (index, instruction) ->
         if (index + 1 >= rendererIndex ||
             instruction.opcode !in setOf(Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE)
@@ -621,7 +651,7 @@ private fun MutableMethod.resolveDirectNavBarContent(
         (index to reference).takeIf {
             result.opcode == Opcode.MOVE_RESULT_OBJECT &&
                 provesParameterValue(index, tabArgument, navigationRegister) &&
-                provesValueFromInstructionOnSourcePaths(index + 1, result.registerA, rendererIndex, callRegisters[0])
+                provesValueFromInstructionOnSourcePaths(index + 1, result.registerA, rendererIndex, callRegisters[iconSlot])
         }
     }.toMap()
     if (iconCalls.size != 2) {
@@ -654,8 +684,8 @@ private fun MutableMethod.resolveDirectNavBarContent(
         iconType = iconType,
         tabDataValueType = tabData.tabDataValueType,
         rendererCallIndex = rendererIndex,
-        iconRegister = callRegisters[0],
-        labelRegister = callRegisters[1],
+        iconRegister = callRegisters[iconSlot],
+        labelRegister = callRegisters[labelSlot],
         tabDataValueRegister = callRegisters[tabDataSlot],
         navigationRegister = navigationRegister,
         tabIconFields = iconMapper.resolveReturnedTabIcons(tabData.navigationType, iconType),

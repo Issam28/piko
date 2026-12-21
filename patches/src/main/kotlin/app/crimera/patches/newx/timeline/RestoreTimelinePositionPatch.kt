@@ -8,6 +8,7 @@ import app.crimera.patches.settings.settingStrings
 import app.crimera.patches.newx.settings.newXToggle
 import app.crimera.patches.newx.utils.Constants.COMPATIBILITY_NEW_X
 import app.crimera.patches.newx.utils.Constants.SETTINGS_REGISTRY_DESCRIPTOR
+import app.crimera.bytecode.Block
 import app.crimera.bytecode.Target
 import app.crimera.bytecode.fieldReference
 import app.crimera.bytecode.insertHook
@@ -17,6 +18,7 @@ import app.crimera.patches.common.requireAtMostOne
 import app.crimera.patches.common.requireExactlyOne
 import app.crimera.patches.common.scopedMatchAll
 import app.crimera.patches.common.scopedMatchAllOrNull
+import app.crimera.patches.common.valueReachesRegister
 import app.crimera.patches.newx.misc.inlineactions.controlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.normalControlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.reachableIndicesFrom
@@ -57,6 +59,26 @@ import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 
 private const val CONCURRENT_HASH_MAP_DESCRIPTOR = "Ljava/util/concurrent/ConcurrentHashMap;"
+
+private data class TimelineStateRead(
+    val flowField: FieldReference,
+    val getValueReference: MethodReference,
+    val stateInterface: String,
+    val isInterface: Boolean,
+)
+
+private fun Block.invokeStateGetValue(
+    receiverRegister: Int,
+    reference: MethodReference,
+    isInterface: Boolean,
+) {
+    checkCast(receiverRegister, reference.definingClass)
+    if (isInterface) {
+        invokeInterface(reference, receiverRegister)
+    } else {
+        invokeVirtual(reference, receiverRegister)
+    }
+}
 private const val ENUM_DESCRIPTOR = "Ljava/lang/Enum;"
 private const val OBJECT_DESCRIPTOR = "Ljava/lang/Object;"
 private const val LIST_DESCRIPTOR = "Ljava/util/List;"
@@ -1031,15 +1053,33 @@ val restoreTimelinePositionPatch =
                 (saveMethod.implementation?.registerCount
                     ?: throw PatchException("NewX save-scroll-position clone has no implementation")) -
                     originalSaveMethod.numberOfParameterRegisters - SAVE_SCRATCH_LOCALS
+            val saveInstructions = saveMethod.instructions.toList()
             val mapPutCandidates =
-                saveMethod.instructions.withIndex().filter { indexedInstruction ->
+                saveInstructions.withIndex().filter { indexedInstruction ->
                     if (indexedInstruction.value.opcode != Opcode.INVOKE_VIRTUAL) return@filter false
                     val reference = indexedInstruction.value.getReference<MethodReference>() ?: return@filter false
-                    reference.definingClass == CONCURRENT_HASH_MAP_DESCRIPTOR &&
-                        reference.name == "put" &&
-                        reference.parameterTypes.map(CharSequence::toString) ==
-                            listOf("Ljava/lang/Object;", "Ljava/lang/Object;") &&
-                        reference.returnType == "Ljava/lang/Object;"
+                    if (reference.definingClass != CONCURRENT_HASH_MAP_DESCRIPTOR ||
+                        reference.name != "put" ||
+                        reference.parameterTypes.map(CharSequence::toString) !=
+                            listOf("Ljava/lang/Object;", "Ljava/lang/Object;") ||
+                        reference.returnType != "Ljava/lang/Object;"
+                    ) {
+                        return@filter false
+                    }
+                    val invoke = indexedInstruction.value as? FiveRegisterInstruction ?: return@filter false
+                    if (invoke.registerCount != 3) return@filter false
+                    val receiverReg = invoke.registerC
+                    (0 until indexedInstruction.index).any { igetIndex ->
+                        val iget = saveInstructions[igetIndex]
+                        iget.opcode == Opcode.IGET_OBJECT &&
+                            iget.getReference<FieldReference>()?.toString() == mapField.toString() &&
+                            saveInstructions.valueReachesRegister(
+                                igetIndex,
+                                (iget as TwoRegisterInstruction).registerA,
+                                indexedInstruction.index,
+                                receiverReg,
+                            )
+                    }
                 }
             val mapPutCandidate = requireExactlyOne("NewX timeline-position map write", mapPutCandidates)
             val mapPutIndex = mapPutCandidate.index
@@ -1115,32 +1155,47 @@ val restoreTimelinePositionPatch =
                         if (flowRead.opcode != Opcode.IGET_OBJECT) return@mapNotNull null
                         val flowField = flowRead.getReference<FieldReference>() ?: return@mapNotNull null
                         if (flowField.definingClass != componentDescriptor) return@mapNotNull null
-                        val flowCast = saveMethod.instructions.getOrNull(index + 1)
-                        val getValue = saveMethod.instructions.getOrNull(index + 2)
-                        val result = saveMethod.instructions.getOrNull(index + 3)
-                        val stateCast = saveMethod.instructions.getOrNull(index + 4)
-                        if (flowCast?.opcode != Opcode.CHECK_CAST ||
-                            getValue?.opcode != Opcode.INVOKE_VIRTUAL ||
-                            result?.opcode != Opcode.MOVE_RESULT_OBJECT ||
-                            stateCast?.opcode != Opcode.CHECK_CAST
+                        val next1 = saveMethod.instructions.getOrNull(index + 1)
+                        val next2 = saveMethod.instructions.getOrNull(index + 2)
+                        val next3 = saveMethod.instructions.getOrNull(index + 3)
+                        val next4 = saveMethod.instructions.getOrNull(index + 4)
+                        if (next1?.opcode == Opcode.CHECK_CAST &&
+                            next2?.opcode == Opcode.INVOKE_VIRTUAL &&
+                            next3?.opcode == Opcode.MOVE_RESULT_OBJECT &&
+                            next4?.opcode == Opcode.CHECK_CAST
                         ) {
-                            return@mapNotNull null
-                        }
-                        val getValueReference = getValue.getReference<MethodReference>() ?: return@mapNotNull null
-                        val flowType = flowCast.getReference<TypeReference>()?.type ?: return@mapNotNull null
-                        if (getValueReference.definingClass != flowType ||
-                            getValueReference.name != "getValue" ||
-                            getValueReference.parameterTypes.isNotEmpty() ||
-                            getValueReference.returnType != OBJECT_DESCRIPTOR
+                            val getValueReference = next2.getReference<MethodReference>() ?: return@mapNotNull null
+                            val flowType = next1.getReference<TypeReference>()?.type ?: return@mapNotNull null
+                            if (getValueReference.definingClass != flowType ||
+                                getValueReference.name != "getValue" ||
+                                getValueReference.parameterTypes.isNotEmpty() ||
+                                getValueReference.returnType != OBJECT_DESCRIPTOR
+                            ) {
+                                return@mapNotNull null
+                            }
+                            val stateType = next4.getReference<TypeReference>()?.type ?: return@mapNotNull null
+                            if (!stateType.startsWith("Lcom/x/urt/")) return@mapNotNull null
+                            TimelineStateRead(flowField, getValueReference, stateType, isInterface = false)
+                        } else if (next1?.opcode == Opcode.INVOKE_INTERFACE &&
+                            next2?.opcode == Opcode.MOVE_RESULT_OBJECT &&
+                            next3?.opcode == Opcode.CHECK_CAST
                         ) {
-                            return@mapNotNull null
+                            val getValueReference = next1.getReference<MethodReference>() ?: return@mapNotNull null
+                            if (getValueReference.name != "getValue" ||
+                                getValueReference.parameterTypes.isNotEmpty() ||
+                                getValueReference.returnType != OBJECT_DESCRIPTOR
+                            ) {
+                                return@mapNotNull null
+                            }
+                            val stateType = next3.getReference<TypeReference>()?.type ?: return@mapNotNull null
+                            if (!stateType.startsWith("Lcom/x/urt/")) return@mapNotNull null
+                            TimelineStateRead(flowField, getValueReference, stateType, isInterface = true)
+                        } else {
+                            null
                         }
-                        val stateType = stateCast.getReference<TypeReference>()?.type ?: return@mapNotNull null
-                        if (!stateType.startsWith("Lcom/x/urt/")) return@mapNotNull null
-                        Triple(flowField, getValueReference, stateType)
-                    }.distinctBy { (field, getter, state) -> "$field|$getter|$state" },
+                    }.distinctBy { "${it.flowField}|${it.getValueReference}|${it.stateInterface}|${it.isInterface}" },
                 )
-            val (stateFlowField, stateGetValueReference, stateInterface) = stateRead
+            val (stateFlowField, stateGetValueReference, stateInterface, stateGetValueIsInterface) = stateRead
             val timelineTypeDescriptor = timelineGetterReference.returnType
             // Success is the one state checked in this method that carries the timeline type.
             val successStateType =
@@ -1267,8 +1322,7 @@ val restoreTimelinePositionPatch =
                     move(spilledKey, saveTimelineRegister, OBJECT_DESCRIPTOR)
                     move(saveMapRegister, saveMethod.p0Register, OBJECT_DESCRIPTOR)
                     iget(saveMapRegister, saveMapRegister, stateFlowField)
-                    checkCast(saveMapRegister, stateGetValueReference.definingClass)
-                    invokeVirtual(stateGetValueReference, saveMapRegister)
+                    invokeStateGetValue(saveMapRegister, stateGetValueReference, stateGetValueIsInterface)
                     moveResult(saveMapRegister, OBJECT_DESCRIPTOR)
                     instanceOf(saveTimelineRegister, saveMapRegister, successStateType)
                     move(loadedFlag, saveTimelineRegister, "Z")
@@ -2036,8 +2090,7 @@ val restoreTimelinePositionPatch =
             componentClass.methods.add(saveAnchorBridge)
             saveAnchorBridge.insertHook(0, relocateBranchTargets = false) {
                 iget(4, saveAnchorBridge.p0Register, stateFlowField)
-                checkCast(4, stateGetValueReference.definingClass)
-                invokeVirtual(stateGetValueReference, 4)
+                invokeStateGetValue(4, stateGetValueReference, stateGetValueIsInterface)
                 moveResult(4, OBJECT_DESCRIPTOR)
                 instanceOf(5, 4, successStateType)
                 ifEqz(5, Target.Local(SAVE_ANCHOR_RETURN_LABEL))
@@ -2195,8 +2248,7 @@ val restoreTimelinePositionPatch =
                 move(spilledKey, saveTimelineRegister, OBJECT_DESCRIPTOR)
                 move(saveMapRegister, saveMethod.p0Register, OBJECT_DESCRIPTOR)
                 iget(saveMapRegister, saveMapRegister, stateFlowField)
-                checkCast(saveMapRegister, stateGetValueReference.definingClass)
-                invokeVirtual(stateGetValueReference, saveMapRegister)
+                invokeStateGetValue(saveMapRegister, stateGetValueReference, stateGetValueIsInterface)
                 moveResult(saveMapRegister, OBJECT_DESCRIPTOR)
                 instanceOf(saveTimelineRegister, saveMapRegister, successStateType)
                 move(loadedFlag, saveTimelineRegister, "Z")
@@ -2299,8 +2351,7 @@ val restoreTimelinePositionPatch =
                 moveResult(4, STRING_DESCRIPTOR)
                 ifEqz(4, Target.Local(RESTORE_ANCHOR_NULL_LABEL))
                 iget(5, restoreAnchorBridge.p0Register, stateFlowField)
-                checkCast(5, stateGetValueReference.definingClass)
-                invokeVirtual(stateGetValueReference, 5)
+                invokeStateGetValue(5, stateGetValueReference, stateGetValueIsInterface)
                 moveResult(5, OBJECT_DESCRIPTOR)
                 instanceOf(12, 5, successStateType)
                 ifEqz(12, Target.Local(RESTORE_ANCHOR_NULL_LABEL))

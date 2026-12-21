@@ -56,7 +56,7 @@ private val TIMELINE_TABS_TAIL_PREFIX =
 private val TIMELINE_TABS_LEADING_OBJECT_COUNTS = 1..2
 
 // Boolean flag slots between the callback prefix and the trailing group.
-private val TIMELINE_TABS_FLAG_COUNTS = 3..4
+private val TIMELINE_TABS_FLAG_COUNTS = 3..5
 private val TIMELINE_TABS_TRAILING_INT_COUNTS = 1..2
 
 private val TIMELINE_ADD_TAB_PARAMETERS =

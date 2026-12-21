@@ -22,6 +22,7 @@ import app.crimera.patches.newx.misc.inlineactions.provesValueFromInstruction
 import app.crimera.patches.newx.misc.navbar.NewXTabDataFingerprint
 import app.crimera.patches.newx.misc.navbar.resolveNavBarItemContent
 import app.morphe.patcher.patch.classDefBy
+import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resource.hasResourceId
@@ -750,6 +751,17 @@ private val CASE_END_OPCODES = setOf(Opcode.RETURN_OBJECT, Opcode.RETURN_VOID, O
 
 private val INVOKE_INTERFACE_OPCODES = listOf(Opcode.INVOKE_INTERFACE, Opcode.INVOKE_INTERFACE_RANGE)
 
+private val INVOKE_INTERFACE_OR_VIRTUAL_OPCODES = listOf(
+    Opcode.INVOKE_INTERFACE,
+    Opcode.INVOKE_INTERFACE_RANGE,
+    Opcode.INVOKE_VIRTUAL,
+    Opcode.INVOKE_VIRTUAL_RANGE,
+)
+
+private fun isFunction1Type(descriptor: String): Boolean =
+    descriptor == FUNCTION1_DESCRIPTOR ||
+        classDefByOrNull(descriptor)?.interfaces?.any { it.toString() == FUNCTION1_DESCRIPTOR } == true
+
 /** Item-model drawers dispatch Communities from the landing component's item handler. */
 /**
  * The `main/api` event fields an invoke's [argument] register is proven to hold at [callIndex]:
@@ -804,11 +816,10 @@ private fun resolveItemDrawerTabNavigation(
             filters = listOf(
                 fieldAccess(opcode = Opcode.SGET_OBJECT, definingClass = tabData.navigationType, name = "COMMUNITIES"),
                 methodCall(
-                    definingClass = FUNCTION1_DESCRIPTOR,
                     name = "invoke",
                     parameters = listOf(OBJECT_DESCRIPTOR),
                     returnType = OBJECT_DESCRIPTOR,
-                    opcodes = INVOKE_INTERFACE_OPCODES,
+                    opcodes = INVOKE_INTERFACE_OR_VIRTUAL_OPCODES,
                 ),
             ),
             custom = { method, classDef ->
@@ -866,7 +877,13 @@ private fun resolveItemDrawerTabNavigation(
     val closeArgumentField = method.closeEventFields(close, closeArgument).let { fields ->
         requireExactlyOne("NewX drawer close event in $method", fields)
     }
-    if (tabChangeField.type != FUNCTION1_DESCRIPTOR || closeField.type != closeMethod.definingClass) {
+    val tabChangeMethod = code[tabChange].getReference<MethodReference>()
+        ?: throw PatchException("NewX drawer tab-change call has no method reference in $method")
+    if (!isFunction1Type(tabChangeField.type) ||
+        (tabChangeMethod.definingClass != FUNCTION1_DESCRIPTOR &&
+            tabChangeMethod.definingClass != tabChangeField.type) ||
+        closeField.type != closeMethod.definingClass
+    ) {
         throw PatchException("NewX item drawer tab-change or close receiver has changed type in $method")
     }
     return DrawerTabNavigation(
