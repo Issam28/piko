@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-21T20:36:00",
-  "description": "## [3.12.2](https://github.com/Issam28/piko/compare/v3.12.1...v3.12.2) (2026-12-21)\n\n### ✨ Features\n\n* **Twitter:** Add support for X `12.53.0-prod.01` (`minSdk=29`) alongside `12.52.0-prod.01` and `12.51.0-prod.01` across all 60 NewX patches, with minimal resolver updates for `NavBarTabData`, `ProfilePhotosGalleryPatch`, `HidePostDividersPatch`, `HidePostReplyBarPatch`, `HideTimelineTabsBarPatch`, `RestoreTimelinePositionPatch`, `DynamicColorPatch`, `CustomizeDrawerPatch`, and `HidePremiumUpsellPatch` ([3a970d16](https://github.com/Issam28/piko/commit/3a970d16))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.12.2/patches-3.12.2.mpp",
-  "version": "3.12.2"
+  "created_at": "2026-12-21T21:05:00",
+  "description": "## [3.13.0](https://github.com/Issam28/piko/compare/v3.12.2...v3.13.0) (2026-12-21)\n\n### ✨ Features\n\n* **Twitter:** Add `NewX: Hide subscriptions` patch removing creator Subscribe buttons (primary pill and circular icon), profile subscription/subscriber counts, Subscriptions tabs, subscriber badges, post/profile subscribe CTAs, and 44 X Premium/subscription/paywall/ComPlat upsell feature switches across X `12.51.0-prod.01`–`12.53.0-prod.01` ([406b05c5](https://github.com/Issam28/piko/commit/406b05c5))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.13.0/patches-3.13.0.mpp",
+  "version": "3.13.0"
 }
