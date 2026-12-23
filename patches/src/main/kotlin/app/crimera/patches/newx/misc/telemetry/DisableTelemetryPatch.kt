@@ -84,7 +84,7 @@ private val TELEMETRY_BLOCKER_MARK_CONTEXT_READY =
 
 private const val USER_EVENT_REPORTER_TAG = "UserEventReporterImpl"
 private const val EMPTY_EVENT_NAME_MSG = "Skipping event with empty event name"
-private const val FLUSH_TRIGGERS_TAG = "ScribeEventsFlushTriggersImpl"
+private val FLUSH_TRIGGERS_TAGS = setOf("ScribeEventsFlushTriggersImpl", "ScribeEventsFlushTriggers")
 private const val PERIODIC_FLUSH_MSG = "Starting periodic flush jobs: memoryToDb="
 private const val NET_OP_REPORTER_TAG = "ClientNetworkOperationReporter"
 private const val NET_OP_MSG = "Scribing client network operation: type="
@@ -150,7 +150,7 @@ private object ScribeFlushTriggersStartFingerprint : Fingerprint(
     returnType = VOID_DESCRIPTOR,
     parameters = emptyList(),
     filters = listOf(string(PERIODIC_FLUSH_MSG)),
-    custom = { method, _ -> methodContainsExactString(method, FLUSH_TRIGGERS_TAG) },
+    custom = { method, _ -> FLUSH_TRIGGERS_TAGS.any { tag -> methodContainsExactString(method, tag) } },
 )
 
 private object ClientNetworkOperationReporterFingerprint : Fingerprint(

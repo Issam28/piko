@@ -54,6 +54,7 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 private const val X_PACKAGE_SCOPE = "Lcom/x/"
 private const val EXPLORE_SCOPE = "Lcom/x/explore/"
 private const val NAVIGATION_SCOPE = "Lcom/x/navigation/"
+private const val UI_COMMON_SCOPE = "Lcom/x/ui/common/"
 private const val TEXTFIELD_SCOPE = "Lcom/x/ui/common/textfield/"
 private const val SEARCH_FILTER_SCOPE = "Lcom/x/search/result/filter/"
 
@@ -102,23 +103,21 @@ private object SharedSearchIconLambdaFingerprint : Fingerprint(
     },
 )
 
-// 12.49 moved the icon lambda into a merged class in com.x.ui.common.text and replaced the
-// literal "Search" with a string resource; the editable search bar composable remains unique.
+// 12.49 moved the icon lambda into a merged class and replaced the literal "Search" with a
+// string resource; 12.54 merged the shared search bar owner into a sibling com.x.ui.common.* class.
 private object SharedEditableSearchBarOwnerFingerprint : Fingerprint(
-    definingClass = TEXTFIELD_SCOPE,
+    definingClass = UI_COMMON_SCOPE,
     returnType = VOID_DESCRIPTOR,
-    custom = { method, classDef ->
-        isDirectPackageMember(classDef.type, TEXTFIELD_SCOPE) &&
-            isEditableSharedSearchBar(method)
+    custom = { method, _ ->
+        isEditableSharedSearchBar(method)
     },
 )
 
 private object FilteredSearchBarOwnerFingerprint : Fingerprint(
-    definingClass = SEARCH_FILTER_SCOPE,
+    definingClass = X_PACKAGE_SCOPE,
     returnType = VOID_DESCRIPTOR,
-    custom = { method, classDef ->
-        isDirectPackageMember(classDef.type, SEARCH_FILTER_SCOPE) &&
-            (isEditableFilteredSearchBar(method) || isClickableFilteredSearchBar(method))
+    custom = { method, _ ->
+        isEditableFilteredSearchBar(method) || isClickableFilteredSearchBar(method)
     },
 )
 
@@ -299,11 +298,11 @@ internal fun resolveSharedSearchBarMethodsBySignature(
 ): Pair<String, List<Method>> {
     val ownerClass =
         requireExactlyOne(
-            "NewX shared search bar owner class in $TEXTFIELD_SCOPE",
+            "NewX shared search bar owner class in $UI_COMMON_SCOPE",
             candidateOwnerClasses
                 .distinctBy { it.type }
                 .filter { classDef ->
-                    isDirectPackageMember(classDef.type, TEXTFIELD_SCOPE) &&
+                    classDef.type.startsWith(UI_COMMON_SCOPE) &&
                         classDef.methods.any(::isEditableSharedSearchBar) &&
                         classDef.methods.any(::isClickableSharedSearchBar)
                 },
@@ -343,21 +342,21 @@ private fun resolveSharedSearchBarMethodsFromOwner(ownerClass: ClassDef): Resolv
 internal fun resolveFilteredSearchBarTargets(
     candidateClasses: Iterable<ClassDef>,
 ): List<Pair<String, Method>> {
-    val directClasses =
+    val scopedClasses =
         candidateClasses
             .distinctBy { it.type }
-            .filter { classDef -> isDirectPackageMember(classDef.type, SEARCH_FILTER_SCOPE) }
+            .filter { classDef -> classDef.type.startsWith(X_PACKAGE_SCOPE) }
     val editableMatches =
-        directClasses.flatMap { classDef ->
+        scopedClasses.flatMap { classDef ->
             classDef.methods.filter(::isEditableFilteredSearchBar).map { method -> classDef.type to method }
         }
     val clickableMatches =
-        directClasses.flatMap { classDef ->
+        scopedClasses.flatMap { classDef ->
             classDef.methods.filter(::isClickableFilteredSearchBar).map { method -> classDef.type to method }
         }
-    if (editableMatches.isEmpty() || clickableMatches.isEmpty()) {
+    if (editableMatches.size != 1 || clickableMatches.size !in 1..2) {
         throw PatchException(
-            "Expected clickable and editable filtered search bars in $SEARCH_FILTER_SCOPE, " +
+            "Expected clickable and editable filtered search bars in $X_PACKAGE_SCOPE, " +
                 "found clickable=${clickableMatches.size}, editable=${editableMatches.size}",
         )
     }
@@ -621,7 +620,11 @@ internal fun MutableClass.ensureEntryScratchRegisters(
 private fun isClickableSharedSearchBar(method: Method): Boolean {
     if (!isStaticComposeVoidMethod(method)) return false
     val params = method.parameterDescriptors()
-    return MODIFIER_DESCRIPTOR in params &&
+    val hasDirectOwnerOrTextFieldParam =
+        isDirectPackageMember(method.definingClass, TEXTFIELD_SCOPE) ||
+            params.any { it.startsWith(TEXTFIELD_SCOPE) }
+    return hasDirectOwnerOrTextFieldParam &&
+        MODIFIER_DESCRIPTOR in params &&
         FUNCTION_ZERO_DESCRIPTOR in params &&
         STRING_DESCRIPTOR in params &&
         BOOLEAN_DESCRIPTOR in params &&
@@ -652,13 +655,24 @@ private fun isEditableFilteredSearchBar(method: Method): Boolean {
 private fun isClickableFilteredSearchBar(method: Method): Boolean {
     if (!isStaticComposeVoidMethod(method)) return false
     val params = method.parameterDescriptors()
-    return MODIFIER_DESCRIPTOR in params &&
-        LIST_DESCRIPTOR in params &&
-        STRING_DESCRIPTOR in params &&
-        BOOLEAN_DESCRIPTOR in params &&
-        FUNCTION_ZERO_DESCRIPTOR in params &&
-        FUNCTION_ONE_DESCRIPTOR in params &&
-        params.none { it.startsWith(TEXT_INPUT_PACKAGE_PREFIX) }
+    if (isDirectPackageMember(method.definingClass, SEARCH_FILTER_SCOPE)) {
+        return MODIFIER_DESCRIPTOR in params &&
+            LIST_DESCRIPTOR in params &&
+            STRING_DESCRIPTOR in params &&
+            BOOLEAN_DESCRIPTOR in params &&
+            FUNCTION_ZERO_DESCRIPTOR in params &&
+            FUNCTION_ONE_DESCRIPTOR in params &&
+            params.none { it.startsWith(TEXT_INPUT_PACKAGE_PREFIX) }
+    }
+    return params.size == 10 &&
+        params.count { it == MODIFIER_DESCRIPTOR } == 1 &&
+        params.count { it == LIST_DESCRIPTOR } == 1 &&
+        params.count { it == STRING_DESCRIPTOR } == 1 &&
+        params.count { it == BOOLEAN_DESCRIPTOR } == 2 &&
+        params.count { it == FUNCTION_ZERO_DESCRIPTOR } == 1 &&
+        params.count { it == FUNCTION_ONE_DESCRIPTOR } == 2 &&
+        params.count { it == COMPOSER_DESCRIPTOR } == 1 &&
+        params.count { it == INTEGER_DESCRIPTOR } == 1
 }
 
 private fun isStaticComposeVoidMethod(method: Method): Boolean {

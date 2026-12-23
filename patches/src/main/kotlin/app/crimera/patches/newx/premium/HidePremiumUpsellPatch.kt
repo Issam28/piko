@@ -141,6 +141,7 @@ private object NewXHomeTabbedScaffoldClassFingerprint : Fingerprint(
 private fun newXHomeNavUpsellComposableFingerprint(definingClass: String) =
     Fingerprint(
         definingClass = definingClass,
+        isStatic = true,
         returnType = "V",
         custom = { method, _ ->
             val parameters = method.parameterDescriptors()
@@ -227,6 +228,10 @@ val hidePremiumUpsellPatch =
                     newXHomeNavUpsellComposableFingerprint(scaffoldClass).scopedMatchAllOrNull().orEmpty()
                 } else {
                     emptyList()
+                }.ifEmpty {
+                    // 12.54+ R8 merges the home-nav header composable out of `Lcom/x/home/tabbed/`
+                    // separately from the `"scaffold_home_tabbed"` helper.
+                    newXHomeNavUpsellComposableFingerprint("Lcom/x/").scopedMatchAllOrNull().orEmpty()
                 }
             if (composeMatches.isNotEmpty()) {
                 val composeMatch =

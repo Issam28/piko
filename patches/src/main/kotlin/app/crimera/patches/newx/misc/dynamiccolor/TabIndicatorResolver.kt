@@ -7,6 +7,7 @@ import app.crimera.patches.newx.misc.inlineactions.controlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.normalControlFlowSuccessors
 import app.crimera.patches.newx.misc.inlineactions.provesParameterValue
 import app.crimera.patches.newx.misc.inlineactions.provesValueFromInstruction
+import app.crimera.patches.newx.misc.inlineactions.provesValueFromInstructions
 import app.crimera.patches.newx.misc.inlineactions.provesValueFromInstructionOnSourcePaths
 import app.crimera.patches.newx.misc.inlineactions.reachableIndicesFrom
 import app.crimera.patches.newx.misc.inlineactions.switchEntries
@@ -51,7 +52,11 @@ private val FIELD_WRITE_OPCODES = setOf(
 private val LITERAL_OPCODES =
     setOf(Opcode.CONST_4, Opcode.CONST_16, Opcode.CONST, Opcode.CONST_HIGH16)
 private val SWITCH_OPCODES = setOf(Opcode.PACKED_SWITCH, Opcode.SPARSE_SWITCH)
-private val DIRECT_INVOKE_OPCODES = setOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE)
+private val OBJECT_MOVE_OPCODES = setOf(
+    Opcode.MOVE_OBJECT,
+    Opcode.MOVE_OBJECT_FROM16,
+    Opcode.MOVE_OBJECT_16,
+)
 
 /**
  * The single color read of the indicator callback that reaches the foundation background
@@ -65,7 +70,16 @@ internal data class TabIndicatorTintSite(
     val colorRegister: Int,
 )
 
+private val DIRECT_INVOKE_OPCODES = setOf(Opcode.INVOKE_DIRECT, Opcode.INVOKE_DIRECT_RANGE)
+
 private data class CallbackFieldUse(val callIndex: Int, val field: FieldReference)
+
+private data class ResolvedCallbackConstruction(
+    val field: FieldReference,
+    val initializer: Method,
+    val wrapper: WrapperConstruction,
+    val lambda: LambdaConstruction,
+)
 
 private data class FieldStore(val index: Int, val register: Int)
 
@@ -104,42 +118,9 @@ internal fun resolveTabIndicatorTintSite(
     horizon: String,
     classFor: (String) -> ClassDef?,
 ): TabIndicatorTintSite {
-    val use = requireExactlyOne(
-        "NewX tab indicator callback field use",
-        slotMethod.callbackFieldUses(),
-    ) { candidate -> "call ${candidate.callIndex} field ${candidate.field}" }
-    val registry = classFor(use.field.definingClass)
-        ?: throw PatchException("NewX tab indicator callback owner is missing: ${use.field}")
-    // A mutable callback cache could be replaced outside <clinit>, so the SGET would not prove the
-    // constructed callback. Only a static final field pins the initializer's value.
-    val callbackField = requireExactlyOne(
-        "NewX tab indicator callback field definition",
-        registry.fields.filter { field ->
-            field.name == use.field.name && field.type == use.field.type
-        },
-    )
-    if (
-        !AccessFlags.STATIC.isSet(callbackField.accessFlags) ||
-            !AccessFlags.FINAL.isSet(callbackField.accessFlags)
-    ) {
-        throw PatchException("NewX tab indicator callback field is not static final: $callbackField")
-    }
-    val initializer = requireExactlyOne(
-        "NewX tab indicator callback initializer method",
-        registry.methods.filter { method -> method.name == STATIC_INITIALIZER_NAME },
-    )
-    val store = requireExactlyOne(
-        "NewX tab indicator callback initializer",
-        initializer.fieldStores(use.field),
-    ) { candidate -> "index ${candidate.index}" }
-    val wrapper = requireExactlyOne(
-        "NewX tab indicator callback wrapper",
-        initializer.wrapperConstructions(store),
-    ) { candidate -> "allocation ${candidate.allocationIndex} constructor ${candidate.constructorIndex}" }
-    val lambda = requireExactlyOne(
-        "NewX tab indicator callback lambda",
-        initializer.lambdaConstructions(wrapper, classFor),
-    ) { candidate -> "allocation ${candidate.allocationIndex} type ${candidate.type}" }
+    val construction = resolveCallbackConstruction(slotMethod, classFor)
+    val initializer = construction.initializer
+    val lambda = construction.lambda
     val lambdaClass = classFor(lambda.type)
         ?: throw PatchException("NewX tab indicator callback lambda class is missing: ${lambda.type}")
     val lambdaInit = requireExactlyOne(
@@ -237,9 +218,174 @@ internal fun resolveTabIndicatorTintSite(
     }
     val reachable = selectedReach - otherReach
     return requireExactlyOne(
-        "NewX tab indicator color site in $invoke for ${use.field}",
+        "NewX tab indicator color site in $invoke for ${construction.field}",
         invoke.tabIndicatorColorSites(reachable, horizon),
     ) { candidate -> "load ${candidate.loadIndex} call ${candidate.callIndex}" }
+}
+
+private fun resolveCallbackConstruction(
+    slotMethod: Method,
+    classFor: (String) -> ClassDef?,
+): ResolvedCallbackConstruction {
+    val fieldUses = slotMethod.callbackFieldUses()
+    if (fieldUses.isNotEmpty()) {
+        val use = requireExactlyOne(
+            "NewX tab indicator callback field use",
+            fieldUses,
+        ) { candidate -> "call ${candidate.callIndex} field ${candidate.field}" }
+        val registry = classFor(use.field.definingClass)
+            ?: throw PatchException("NewX tab indicator callback owner is missing: ${use.field}")
+        // A mutable callback cache could be replaced outside <clinit>, so the SGET would not prove
+        // the constructed callback. Only a static final field pins the initializer's value.
+        val callbackField = requireExactlyOne(
+            "NewX tab indicator callback field definition",
+            registry.fields.filter { field ->
+                field.name == use.field.name && field.type == use.field.type
+            },
+        )
+        if (
+            !AccessFlags.STATIC.isSet(callbackField.accessFlags) ||
+                !AccessFlags.FINAL.isSet(callbackField.accessFlags)
+        ) {
+            throw PatchException("NewX tab indicator callback field is not static final: $callbackField")
+        }
+        val initializer = requireExactlyOne(
+            "NewX tab indicator callback initializer method",
+            registry.methods.filter { method -> method.name == STATIC_INITIALIZER_NAME },
+        )
+        val store = requireExactlyOne(
+            "NewX tab indicator callback initializer",
+            initializer.fieldStores(use.field),
+        ) { candidate -> "index ${candidate.index}" }
+        val wrapper = requireExactlyOne(
+            "NewX tab indicator callback wrapper",
+            initializer.wrapperConstructions(store),
+        ) { candidate -> "allocation ${candidate.allocationIndex} constructor ${candidate.constructorIndex}" }
+        val lambda = requireExactlyOne(
+            "NewX tab indicator callback lambda",
+            initializer.lambdaConstructions(wrapper, classFor),
+        ) { candidate -> "allocation ${candidate.allocationIndex} type ${candidate.type}" }
+        return ResolvedCallbackConstruction(
+            field = use.field,
+            initializer = initializer,
+            wrapper = wrapper,
+            lambda = lambda,
+        )
+    }
+
+    // 12.54+ R8 can inline the Compose lambda cache directly inside the slot renderer:
+    // `if (cache == null) { w = ComposableLambda(lambda); cache = w; } AnimatedVisibility(..., phi(cache, w))`.
+    return requireExactlyOne(
+        "NewX tab indicator inline lazy callback construction in $slotMethod",
+        slotMethod.inlineLazyCallbackConstructions(classFor),
+    ) { candidate -> "${candidate.field} -> ${candidate.lambda.type}" }
+}
+
+private fun Method.inlineLazyCallbackConstructions(
+    classFor: (String) -> ClassDef?,
+): List<ResolvedCallbackConstruction> {
+    val code = instructionList()
+    val results = mutableListOf<ResolvedCallbackConstruction>()
+    code.forEachIndexed { callIndex, call ->
+        if (call.opcode != Opcode.INVOKE_STATIC && call.opcode != Opcode.INVOKE_STATIC_RANGE) return@forEachIndexed
+        val reference = call.getReference<MethodReference>() ?: return@forEachIndexed
+        if (!reference.isAnimationCallbackCall()) return@forEachIndexed
+        val callbackParameter = requireExactlyOne(
+            "NewX tab indicator animation callback parameter",
+            reference.parameterTypes.indices.filter { parameter ->
+                reference.parameterTypes[parameter].toString() == FUNCTION3_DESCRIPTOR
+            },
+        )
+        val callbackRegister = call.argumentRegister(reference, callbackParameter) ?: return@forEachIndexed
+        code.forEachIndexed { sgetIndex, sget ->
+            if (sget.opcode != Opcode.SGET_OBJECT) return@forEachIndexed
+            val field = sget.getReference<FieldReference>() ?: return@forEachIndexed
+            val sgetRegister = sget.fieldReadDestination() ?: return@forEachIndexed
+            val store = requireAtMostOne(
+                "NewX tab indicator inline lazy cache store for $field",
+                fieldStores(field),
+            ) { candidate -> "index ${candidate.index}" } ?: return@forEachIndexed
+            val wrapper = requireAtMostOne(
+                "NewX tab indicator inline lazy callback wrapper for $field",
+                wrapperConstructions(store),
+            ) { candidate -> "allocation ${candidate.allocationIndex} constructor ${candidate.constructorIndex}" }
+                ?: return@forEachIndexed
+            if (!provesValueFromInstructionOnSourcePaths(
+                    wrapper.allocationIndex,
+                    wrapper.allocationRegister,
+                    callIndex,
+                    callbackRegister,
+                )
+            ) return@forEachIndexed
+            if (!provesLazyCacheJoin(sgetIndex, sgetRegister, wrapper, callIndex, callbackRegister)) {
+                return@forEachIndexed
+            }
+            val registry = classFor(field.definingClass) ?: return@forEachIndexed
+            val callbackField = requireAtMostOne(
+                "NewX tab indicator inline lazy cache field definition",
+                registry.fields.filter { candidate ->
+                    candidate.name == field.name && candidate.type == field.type
+                },
+            ) ?: return@forEachIndexed
+            if (!AccessFlags.STATIC.isSet(callbackField.accessFlags)) return@forEachIndexed
+            if (registry.methods.any { method ->
+                    method.name == STATIC_INITIALIZER_NAME && method.fieldStores(field).isNotEmpty()
+                }
+            ) return@forEachIndexed
+            val lambda = requireExactlyOne(
+                "NewX tab indicator inline lazy callback lambda",
+                lambdaConstructions(wrapper, classFor),
+            ) { candidate -> "allocation ${candidate.allocationIndex} type ${candidate.type}" }
+            results += ResolvedCallbackConstruction(
+                field = field,
+                initializer = this,
+                wrapper = wrapper,
+                lambda = lambda,
+            )
+        }
+    }
+    return results
+}
+
+private fun Method.provesLazyCacheJoin(
+    sgetIndex: Int,
+    sgetRegister: Int,
+    wrapper: WrapperConstruction,
+    callIndex: Int,
+    callbackRegister: Int,
+): Boolean {
+    val code = instructionList()
+    val sgetWriters = buildList {
+        add(sgetIndex to sgetRegister)
+        code.forEachIndexed { index, instruction ->
+            if (instruction.opcode !in OBJECT_MOVE_OPCODES) return@forEachIndexed
+            val move = instruction as? TwoRegisterInstruction ?: return@forEachIndexed
+            if (provesValueFromInstruction(sgetIndex, sgetRegister, index, move.registerB)) {
+                add(index to move.registerA)
+            }
+        }
+    }
+    val wrapperWriters = buildList {
+        add(wrapper.allocationIndex to wrapper.allocationRegister)
+        code.forEachIndexed { index, instruction ->
+            if (instruction.opcode !in OBJECT_MOVE_OPCODES) return@forEachIndexed
+            val move = instruction as? TwoRegisterInstruction ?: return@forEachIndexed
+            if (provesValueFromInstruction(wrapper.allocationIndex, wrapper.allocationRegister, index, move.registerB)) {
+                add(index to move.registerA)
+            }
+        }
+    }
+    return sgetWriters.any { (sgetWriteIndex, joinRegister) ->
+        wrapperWriters.any { (wrapperWriteIndex, candidateRegister) ->
+            candidateRegister == joinRegister &&
+                provesValueFromInstructions(
+                    listOf(sgetWriteIndex, wrapperWriteIndex),
+                    joinRegister,
+                    callIndex,
+                    callbackRegister,
+                )
+        }
+    }
 }
 
 private fun Method.instructionList(): List<Instruction> = implementation?.instructions?.toList().orEmpty()

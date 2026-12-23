@@ -122,7 +122,7 @@ private fun Method.postDividerVisibilityParameterIndex(): Int? {
 
 /** The reply facepile draws another connector behind the stacked reply avatars. */
 private object NewXReplyFacepileDividerFingerprint : Fingerprint(
-    definingClass = "Lcom/x/urt/",
+    definingClass = "Lcom/x/",
     isStatic = true,
     returnType = "V",
     filters = listOf(
@@ -147,11 +147,13 @@ private object NewXReplyFacepileDividerFingerprint : Fingerprint(
             returnType = MODIFIER_DESCRIPTOR,
         ),
     ),
-    custom = { method, _ ->
-        method.parameterDescriptors().hasComposeShape(
-            required = listOf(MODIFIER_DESCRIPTOR, COMPOSER_DESCRIPTOR),
-            last = INSETS_DESCRIPTOR,
-        ) && method.readsOneArrayListFieldFromParameter()
+    custom = { method, classDef ->
+        val parameters = method.parameterDescriptors()
+        (classDef.type.startsWith("Lcom/x/urt/") || parameters.any { it.startsWith("Lcom/x/urt/") }) &&
+            parameters.hasComposeShape(
+                required = listOf(MODIFIER_DESCRIPTOR, COMPOSER_DESCRIPTOR),
+                last = INSETS_DESCRIPTOR,
+            ) && method.readsOneArrayListFieldFromParameter()
     },
 )
 

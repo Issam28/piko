@@ -1551,6 +1551,7 @@ private fun List<Instruction>.wideParameterSource(callIndex: Int, register: Int)
 private const val TAB_TINT_METHOD = "$DYNAMIC_COLOR_PALETTE_DESCRIPTOR->tabTint(J)J"
 private const val TAB_SECONDARY_TINT_METHOD =
     "$DYNAMIC_COLOR_PALETTE_DESCRIPTOR->tabSecondaryTint(J)J"
+private const val UI_COMMON_SCOPE = "Lcom/x/ui/common/"
 private const val TAB_RENDERER_SCOPE = "Lcom/x/ui/common/tabs/"
 private const val INDICATOR_COLOR_LABEL = "indicatorColor"
 private const val COMPOSE_MODIFIER_DESCRIPTOR = "Landroidx/compose/ui/Modifier;"
@@ -1594,6 +1595,9 @@ private fun wideReadsByOwner(
  * slot's alpha-driven selection emphasis flows through untouched.
  */
 internal fun isTabSlotColors(method: Method, horizon: String): Boolean {
+    if (!method.definingClass.startsWith(TAB_RENDERER_SCOPE) &&
+        method.parameterTypes.none { it.toString().startsWith(TAB_RENDERER_SCOPE) }
+    ) return false
     val reads = wideReadsByOwner(method, horizon)
     if (reads.size != 1) return false
     val ownerReads = reads.values.first()
@@ -1601,7 +1605,11 @@ internal fun isTabSlotColors(method: Method, horizon: String): Boolean {
     if (ownerReads.map { it.value.getReference<FieldReference>() }.distinct().size != 2) return false
     return method.implementation?.instructions?.toList().orEmpty().any { instruction ->
         instruction.getReference<MethodReference>()?.let { reference ->
-            reference.definingClass.startsWith(TAB_RENDERER_SCOPE) &&
+            reference.definingClass.startsWith(UI_COMMON_SCOPE) &&
+                (
+                    reference.definingClass.startsWith(TAB_RENDERER_SCOPE) ||
+                        reference.parameterTypes.any { it.toString().startsWith(TAB_RENDERER_SCOPE) }
+                ) &&
                 "Ljava/lang/String;" in reference.parameterTypes &&
                 "J" in reference.parameterTypes
         } == true
@@ -1629,12 +1637,12 @@ private fun isTabIndicatorRenderer(method: Method): Boolean {
 }
 
 private fun tabSlotColorsFingerprint(horizon: String) = Fingerprint(
-    definingClass = TAB_RENDERER_SCOPE,
+    definingClass = UI_COMMON_SCOPE,
     custom = { method, _ -> isTabSlotColors(method, horizon) },
 )
 
 private object NewXTabIndicatorRendererFingerprint : Fingerprint(
-    definingClass = TAB_RENDERER_SCOPE,
+    definingClass = UI_COMMON_SCOPE,
     custom = { method, _ -> isTabIndicatorRenderer(method) },
 )
 

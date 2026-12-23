@@ -1028,8 +1028,9 @@ private fun resolveNativePhotoViewerTarget(
                     method.instructions.forEach { instruction ->
                         val reference = instruction.getReference<MethodReference>() ?: return@forEach
                         if (
+                            reference.name != "<init>" &&
                             reference.returnType == "V" &&
-                            reference.parameterTypes.size == 7 &&
+                            reference.parameterTypes.size in 7..8 &&
                             reference.definingClass.startsWith(URT_POST_SCOPE) &&
                             reference.parameterTypes[1].toString().startsWith(MODELS_SCOPE)
                         ) {
@@ -1481,6 +1482,11 @@ private fun resolveItemClickViewerTargets(
         if (!AccessFlags.FINAL.isSet(classDef.accessFlags)) return@flatMapParallel emptyList()
         if (AccessFlags.INTERFACE.isSet(classDef.accessFlags)) return@flatMapParallel emptyList()
         if (AccessFlags.ABSTRACT.isSet(classDef.accessFlags)) return@flatMapParallel emptyList()
+        // Exclude Compose item-state classes (e.g. PreviewUrtTimelineItemState whose boolean
+        // field R8 constant-folds in 12.54+, leaving a single timeline-item field).
+        if (classDef.methods.any { method -> method.parameterTypes.any { it.toString() == COMPOSER } }) {
+            return@flatMapParallel emptyList()
+        }
         val instanceFields = classDef.fields.filter { !AccessFlags.STATIC.isSet(it.accessFlags) }
         if (instanceFields.size != 1) return@flatMapParallel emptyList()
         // newx-resolver-lint: allow raw-index because the size guard above skips non-candidate classes

@@ -25,7 +25,8 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
-private const val HOME_TABBED_SCOPE = "Lcom/x/home/tabbed/"
+private const val X_PACKAGE_SCOPE = "Lcom/x/"
+private const val UI_COMMON_SCOPE = "Lcom/x/ui/common/"
 private const val FUNCTION_ZERO_DESCRIPTOR = "Lkotlin/jvm/functions/Function0;"
 private const val FUNCTION_ONE_DESCRIPTOR = "Lkotlin/jvm/functions/Function1;"
 private const val MODIFIER_DESCRIPTOR = "Landroidx/compose/ui/Modifier;"
@@ -67,23 +68,21 @@ private val TIMELINE_ADD_TAB_PARAMETERS =
     )
 
 private object NewXTimelineTabsBarFingerprint : Fingerprint(
-    definingClass = HOME_TABBED_SCOPE,
+    definingClass = X_PACKAGE_SCOPE,
     returnType = "V",
-    custom = { method, classDef ->
-        val packageRelativeName = classDef.type.removePrefix(HOME_TABBED_SCOPE)
-        !packageRelativeName.contains('/') && method.isTimelineTabsRenderer()
+    custom = { method, _ ->
+        method.isTimelineTabsRenderer()
     },
 )
 
 private object NewXTimelineAddTabButtonFingerprint : Fingerprint(
-    definingClass = HOME_TABBED_SCOPE,
+    definingClass = X_PACKAGE_SCOPE,
     returnType = "V",
     // Resource ids shift whenever the app adds a string (12.32 moved `add_tab` by one), so the id is
     // resolved by name at match time.
     filters = listOf(literal({ resourceId(ResourceType.STRING, ADD_TAB_STRING_RESOURCE_NAME) })),
-    custom = { method, classDef ->
-        val packageRelativeName = classDef.type.removePrefix(HOME_TABBED_SCOPE)
-        !packageRelativeName.contains('/') && method.isTimelineAddTabButton()
+    custom = { method, _ ->
+        method.isTimelineAddTabButton()
     },
 )
 
@@ -198,7 +197,7 @@ private fun Instruction.isTimelineTabsComposeCall(): Boolean {
     if (opcode != Opcode.INVOKE_STATIC && opcode != Opcode.INVOKE_STATIC_RANGE) return false
 
     val reference = getReference<MethodReference>() ?: return false
-    if (!reference.definingClass.startsWith(COMMON_TABS_SCOPE)) return false
+    if (!reference.definingClass.startsWith(UI_COMMON_SCOPE)) return false
     if (reference.returnType != "V") return false
 
     val parameters = reference.parameterTypes.map(CharSequence::toString)
