@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-23T08:15:48",
-  "description": "## [3.13.1](https://github.com/Issam28/piko/compare/v3.13.0...v3.13.1) (2026-12-23)\n\n### ✨ Compatibility\n\n* **Twitter:** Add support for X `12.54.0-prod.01` and keep only the last 2 versions (`12.53.0-prod.01` and `12.54.0-prod.01`) ([16fcd733](https://github.com/Issam28/piko/commit/16fcd733))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.13.1/patches-3.13.1.mpp",
-  "version": "3.13.1"
+  "created_at": "2026-12-24T07:33:10",
+  "description": "## [3.13.2](https://github.com/Issam28/piko/compare/v3.13.1...v3.13.2) (2026-12-24)\n\n### ✨ Compatibility\n\n* **Twitter:** Add support for X `12.54.2-prod.01` (`NewX: Hide profile header actions` updated for `grokBotOfferItem` in `ProfileMenuItems`) ([17bae933](https://github.com/Issam28/piko/commit/17bae933))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.13.2/patches-3.13.2.mpp",
+  "version": "3.13.2"
 }
