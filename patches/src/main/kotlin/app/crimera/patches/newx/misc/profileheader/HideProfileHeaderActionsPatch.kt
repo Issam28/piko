@@ -37,6 +37,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.Instruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 
 private const val PROFILE_HEADER_SCOPE = "Lcom/x/profile/header/"
 private const val STRING_DESCRIPTOR = "Ljava/lang/String;"
@@ -45,9 +46,17 @@ private const val OBJECT_GET_CLASS_DESCRIPTOR = "Ljava/lang/Object;->getClass()L
 private const val INTRINSICS_CHECK_NOT_NULL_PARAM =
     "Lkotlin/jvm/internal/Intrinsics;->checkNotNullParameter(Ljava/lang/Object;Ljava/lang/String;)V"
 
-private const val PROFILE_MENU_ITEMS_GROK_LABEL = "ProfileMenuItems(askGrokItem="
+private const val PROFILE_MENU_ITEMS_GROK_FIRST_LABEL = "ProfileMenuItems(askGrokItem="
+private const val PROFILE_MENU_ITEMS_GROK_BOT_OFFER_LABEL = "ProfileMenuItems(grokBotOfferItem="
+private const val PROFILE_MENU_ITEMS_GROK_NEXT_LABEL = ", askGrokItem="
 private const val PROFILE_MENU_ITEMS_SEARCH_LABEL = ", searchItem="
 private const val PROFILE_MENU_ITEMS_OVERFLOW_LABEL = ", overflowItems="
+
+private fun Method.containsExactString(value: String): Boolean =
+    implementation?.instructions?.any { instruction ->
+        (instruction.opcode == Opcode.CONST_STRING || instruction.opcode == Opcode.CONST_STRING_JUMBO) &&
+            instruction.getReference<StringReference>()?.string == value
+    } == true
 
 private object ProfileMenuItemsFingerprint : Fingerprint(
     definingClass = PROFILE_HEADER_SCOPE,
@@ -55,19 +64,32 @@ private object ProfileMenuItemsFingerprint : Fingerprint(
     returnType = STRING_DESCRIPTOR,
     parameters = emptyList(),
     filters = listOf(
-        string(PROFILE_MENU_ITEMS_GROK_LABEL),
         string(PROFILE_MENU_ITEMS_SEARCH_LABEL),
         string(PROFILE_MENU_ITEMS_OVERFLOW_LABEL),
     ),
+    custom = { method, _ ->
+        method.containsExactString(PROFILE_MENU_ITEMS_GROK_FIRST_LABEL) ||
+            (
+                method.containsExactString(PROFILE_MENU_ITEMS_GROK_BOT_OFFER_LABEL) &&
+                    method.containsExactString(PROFILE_MENU_ITEMS_GROK_NEXT_LABEL)
+                )
+    },
+)
+
+internal data class ProfileMenuItemsClearWrite(
+    val field: FieldReference,
+    val writeIndex: Int,
+    val valueRegister: Int,
 )
 
 internal data class ProfileMenuItemsClearTarget(
     val superInitIndex: Int,
+    val writes: List<ProfileMenuItemsClearWrite>,
+    val receiverRegister: Int,
     val grokWriteIndex: Int,
     val searchWriteIndex: Int,
     val grokValueRegister: Int,
     val searchValueRegister: Int,
-    val receiverRegister: Int,
 )
 
 private fun isFieldWrite(instruction: Instruction, field: FieldReference): Boolean =
@@ -89,15 +111,17 @@ private fun isNullCheckOnRegister(instruction: Instruction, register: Int): Bool
 }
 
 /**
- * Proves the primary `ProfileMenuItems` constructor writes nullable `askGrokItem` and `searchItem`
- * fields on `this` with distinct 4-bit registers and no null checks, so zeroing both registers
- * removes the Grok and search top-bar actions while leaving `overflowItems` (the 3-dot menu) intact.
+ * Proves the primary `ProfileMenuItems` constructor writes nullable Grok and search action fields
+ * on `this` with distinct 4-bit registers and no null checks, so zeroing those registers removes
+ * the top-bar actions while leaving `overflowItems` (the 3-dot menu) intact.
  */
 internal fun resolveProfileMenuItemsClearTarget(
     constructor: Method,
     askGrokField: FieldReference,
     searchField: FieldReference,
+    extraFields: List<FieldReference> = emptyList(),
 ): ProfileMenuItemsClearTarget {
+    val fieldsToClear = extraFields + listOf(askGrokField, searchField)
     if (constructor.name != "<init>" || AccessFlags.STATIC.isSet(constructor.accessFlags)) {
         throw PatchException("NewX ProfileMenuItems target is not an instance constructor: $constructor")
     }
@@ -118,76 +142,76 @@ internal fun resolveProfileMenuItemsClearTarget(
             },
         )
 
-    val grokWriteIndex =
-        requireExactlyOne(
-            "NewX ProfileMenuItems askGrokItem write in $constructor",
-            instructions.indices.filter { index ->
-                index > superInitIndex && isFieldWrite(instructions[index], askGrokField)
-            },
-        )
-    val searchWriteIndex =
-        requireExactlyOne(
-            "NewX ProfileMenuItems searchItem write in $constructor",
-            instructions.indices.filter { index ->
-                index > superInitIndex && isFieldWrite(instructions[index], searchField)
-            },
-        )
+    val writes =
+        fieldsToClear.map { field ->
+            val writeIndex =
+                requireExactlyOne(
+                    "NewX ProfileMenuItems ${field.name} write in $constructor",
+                    instructions.indices.filter { index ->
+                        index > superInitIndex && isFieldWrite(instructions[index], field)
+                    },
+                )
+            val write =
+                instructions[writeIndex] as? TwoRegisterInstruction
+                    ?: throw PatchException("NewX ProfileMenuItems ${field.name} write is not 2-register: $constructor")
+            if (write.registerB != receiverRegister) {
+                throw PatchException(
+                    "NewX ProfileMenuItems ${field.name} write does not target p0 (v$receiverRegister) in $constructor",
+                )
+            }
+            val valueReg = write.registerA
+            if (valueReg !in 0..15) {
+                throw PatchException(
+                    "NewX ProfileMenuItems register v$valueReg for ${field.name} exceeds 4-bit const/4 range in $constructor",
+                )
+            }
+            ProfileMenuItemsClearWrite(
+                field = field,
+                writeIndex = writeIndex,
+                valueRegister = valueReg,
+            )
+        }
 
-    val grokWrite =
-        instructions[grokWriteIndex] as? TwoRegisterInstruction
-            ?: throw PatchException("NewX ProfileMenuItems askGrokItem write is not 2-register: $constructor")
-    val searchWrite =
-        instructions[searchWriteIndex] as? TwoRegisterInstruction
-            ?: throw PatchException("NewX ProfileMenuItems searchItem write is not 2-register: $constructor")
-
-    if (grokWrite.registerB != receiverRegister || searchWrite.registerB != receiverRegister) {
+    val valueRegisters = writes.map { it.valueRegister }
+    if (valueRegisters.distinct().size != valueRegisters.size) {
         throw PatchException(
-            "NewX ProfileMenuItems writes do not target p0 (v$receiverRegister) in $constructor",
+            "NewX ProfileMenuItems cleared fields share registers $valueRegisters in $constructor",
         )
     }
 
-    val grokReg = grokWrite.registerA
-    val searchReg = searchWrite.registerA
-    if (grokReg == searchReg) {
-        throw PatchException(
-            "NewX ProfileMenuItems askGrokItem and searchItem share register v$grokReg in $constructor",
-        )
-    }
-    if (grokReg !in 0..15 || searchReg !in 0..15) {
-        throw PatchException(
-            "NewX ProfileMenuItems registers v$grokReg, v$searchReg exceed 4-bit const/4 range in $constructor",
-        )
-    }
-
+    val registerSet = valueRegisters.toSet()
     val nullChecked =
         instructions.any { instruction ->
-            isNullCheckOnRegister(instruction, grokReg) || isNullCheckOnRegister(instruction, searchReg)
+            registerSet.any { register -> isNullCheckOnRegister(instruction, register) }
         }
     if (nullChecked) {
         throw PatchException(
-            "NewX ProfileMenuItems constructor null-checks askGrokItem (v$grokReg) or searchItem (v$searchReg): $constructor",
+            "NewX ProfileMenuItems constructor null-checks cleared field register in $registerSet: $constructor",
         )
     }
 
-    val firstIndex = minOf(grokWriteIndex, searchWriteIndex)
-    val secondIndex = maxOf(grokWriteIndex, searchWriteIndex)
+    val firstIndex = writes.minOf { it.writeIndex }
+    val secondIndex = writes.maxOf { it.writeIndex }
     val overwrittenBetween =
         instructions.subList(firstIndex, secondIndex).any { instruction ->
-            instruction.destinationRegisterOrNull() in setOf(grokReg, searchReg)
+            instruction.destinationRegisterOrNull() in registerSet
         }
     if (overwrittenBetween) {
         throw PatchException(
-            "NewX ProfileMenuItems overwrites askGrokItem or searchItem between writes in $constructor",
+            "NewX ProfileMenuItems overwrites a cleared action register between writes in $constructor",
         )
     }
 
+    val askGrokWrite = writes[writes.size - 2]
+    val searchWrite = writes[writes.size - 1]
     return ProfileMenuItemsClearTarget(
         superInitIndex = superInitIndex,
-        grokWriteIndex = grokWriteIndex,
-        searchWriteIndex = searchWriteIndex,
-        grokValueRegister = grokReg,
-        searchValueRegister = searchReg,
+        writes = writes,
         receiverRegister = receiverRegister,
+        grokWriteIndex = askGrokWrite.writeIndex,
+        searchWriteIndex = searchWrite.writeIndex,
+        grokValueRegister = askGrokWrite.valueRegister,
+        searchValueRegister = searchWrite.valueRegister,
     )
 }
 
@@ -218,8 +242,22 @@ val newXHideProfileHeaderActionsPatch =
                     "NewX ProfileMenuItems model",
                     ProfileMenuItemsFingerprint.scopedMatchAllOrNull().orEmpty(),
                 )
-            val askGrokField = menuItemsMatch.fieldForToStringLabel(PROFILE_MENU_ITEMS_GROK_LABEL)
+            val grokBotOfferField =
+                if (menuItemsMatch.originalMethod.containsExactString(PROFILE_MENU_ITEMS_GROK_BOT_OFFER_LABEL)) {
+                    menuItemsMatch.fieldForToStringLabel(PROFILE_MENU_ITEMS_GROK_BOT_OFFER_LABEL)
+                } else {
+                    null
+                }
+            val askGrokField =
+                menuItemsMatch.fieldForToStringLabel(
+                    if (grokBotOfferField != null) {
+                        PROFILE_MENU_ITEMS_GROK_NEXT_LABEL
+                    } else {
+                        PROFILE_MENU_ITEMS_GROK_FIRST_LABEL
+                    },
+                )
             val searchField = menuItemsMatch.fieldForToStringLabel(PROFILE_MENU_ITEMS_SEARCH_LABEL)
+            val fieldsToClear = listOfNotNull(grokBotOfferField, askGrokField, searchField)
             val menuItemsClass = mutableClassDefBy(menuItemsMatch.originalClassDef.type)
 
             val constructor =
@@ -229,13 +267,18 @@ val newXHideProfileHeaderActionsPatch =
                         method.name == "<init>" &&
                             method.returnType == "V" &&
                             method.implementation?.instructions?.let { code ->
-                                code.any { isFieldWrite(it, askGrokField) } &&
-                                    code.any { isFieldWrite(it, searchField) }
+                                fieldsToClear.all { field -> code.any { isFieldWrite(it, field) } }
                             } == true
                     },
                 ) { it.toString() }
 
-            val target = resolveProfileMenuItemsClearTarget(constructor, askGrokField, searchField)
+            val target =
+                resolveProfileMenuItemsClearTarget(
+                    constructor = constructor,
+                    askGrokField = askGrokField,
+                    searchField = searchField,
+                    extraFields = listOfNotNull(grokBotOfferField),
+                )
             val originalRegisterCount =
                 constructor.implementation?.registerCount
                     ?: throw PatchException("NewX ProfileMenuItems constructor has no register count: $constructor")
@@ -256,26 +299,25 @@ val newXHideProfileHeaderActionsPatch =
             menuItemsClass.methods.remove(constructor)
             menuItemsClass.methods.add(expandedMethod)
 
-            val shiftedGrokIndex = target.grokWriteIndex + indexShift
-            val shiftedSearchIndex = target.searchWriteIndex + indexShift
-            val shiftedGrokWrite = expandedMethod.instructions.getOrNull(shiftedGrokIndex)
-            val shiftedSearchWrite = expandedMethod.instructions.getOrNull(shiftedSearchIndex)
-            if (shiftedGrokWrite == null ||
-                !isFieldWrite(shiftedGrokWrite, askGrokField) ||
-                (shiftedGrokWrite as? TwoRegisterInstruction)?.registerA != target.grokValueRegister ||
-                shiftedSearchWrite == null ||
-                !isFieldWrite(shiftedSearchWrite, searchField) ||
-                (shiftedSearchWrite as? TwoRegisterInstruction)?.registerA != target.searchValueRegister
-            ) {
-                throw PatchException(
-                    "NewX ProfileMenuItems shifted writes changed in $expandedMethod",
-                )
-            }
+            val shiftedIndices =
+                target.writes.map { write ->
+                    val shiftedIndex = write.writeIndex + indexShift
+                    val shiftedWrite = expandedMethod.instructions.getOrNull(shiftedIndex)
+                    if (shiftedWrite == null ||
+                        !isFieldWrite(shiftedWrite, write.field) ||
+                        (shiftedWrite as? TwoRegisterInstruction)?.registerA != write.valueRegister
+                    ) {
+                        throw PatchException(
+                            "NewX ProfileMenuItems shifted write for ${write.field.name} changed in $expandedMethod",
+                        )
+                    }
+                    shiftedIndex
+                }
 
-            // Clearing both nullable fields in ProfileMenuItems.<init> removes the Grok and search
+            // Clearing the nullable Grok and search fields in ProfileMenuItems.<init> removes those
             // buttons from both the expanded cover bar (ProfileCoverTrailingActions) and the
             // collapsed top bar while preserving overflowItems (the 3-dot menu).
-            val insertionIndex = minOf(shiftedGrokIndex, shiftedSearchIndex)
+            val insertionIndex = shiftedIndices.min()
             val read =
                 hideProfileHeaderActions.injectReadWithDefault(
                     method = expandedMethod,
@@ -288,8 +330,9 @@ val newXHideProfileHeaderActionsPatch =
                 relocateBranchTargets = false,
             ) {
                 ifEqz(read.register, Target.Original)
-                constInt(target.grokValueRegister, 0)
-                constInt(target.searchValueRegister, 0)
+                target.writes.forEach { write ->
+                    constInt(write.valueRegister, 0)
+                }
             }
         }
     }
