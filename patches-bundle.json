@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-24T07:33:10",
-  "description": "## [3.13.2](https://github.com/Issam28/piko/compare/v3.13.1...v3.13.2) (2026-12-24)\n\n### ✨ Compatibility\n\n* **Twitter:** Add support for X `12.54.2-prod.01` (`NewX: Hide profile header actions` updated for `grokBotOfferItem` in `ProfileMenuItems`) ([17bae933](https://github.com/Issam28/piko/commit/17bae933))",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.13.2/patches-3.13.2.mpp",
-  "version": "3.13.2"
+  "created_at": "2026-12-29T09:33:59",
+  "description": "## [3.14.0](https://github.com/Issam28/piko/compare/v3.13.2...v3.14.0) (2026-12-29)\n\n### ✨ Features\n\n* **Twitter:** Add `NewX: Hide Videos for you` patch (ported from upstream `crimera/piko`) removing the Videos for you (`video-carousel-`) carousel from NewX timelines ([1a2d502f](https://github.com/Issam28/piko/commit/1a2d502f))",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.14.0/patches-3.14.0.mpp",
+  "version": "3.14.0"
 }
