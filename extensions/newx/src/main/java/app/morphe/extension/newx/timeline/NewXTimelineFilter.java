@@ -31,6 +31,8 @@ public final class NewXTimelineFilter {
     private static final String VERIFIED_TYPE_UNKNOWN = "Unknown";
     private static final String DISCOVER_MORE_ENTRY_ID = "tweetdetailrelatedtweets";
     private static final String VIDEOS_FOR_YOU_ENTRY_ID_PREFIX = "video-carousel-";
+    /** X's timeline type for an opened post and its replies. */
+    private static final String CONVERSATION_TIMELINE = "CONVERSATION";
     private static final String TIMELINE_TYPE_EXPLORE_FOR_YOU = "EXPLORE_FOR_YOU";
     private static final String TIMELINE_TYPE_GENERIC = "GENERIC";
     private static final String HIDE_TODAYS_NEWS_SETTING = "newx.explore.hide_todays_news";
@@ -250,9 +252,18 @@ public final class NewXTimelineFilter {
                 whitelist,
                 filterTimeline,
                 filterThread,
+                isConversationTimeline(timelineType),
                 PRODUCTION_MODEL_ACCESS,
                 RESULT_MEMO
         );
+    }
+
+    /**
+     * The opened post and its parents are top-level items of a conversation timeline. X shows an
+     * opened post missing from the list as deleted, so only the ad filter may remove them there.
+     */
+    static boolean isConversationTimeline(Object timelineType) {
+        return timelineType instanceof Enum<?> type && CONVERSATION_TIMELINE.equals(type.name());
     }
 
     /**
@@ -735,6 +746,44 @@ public final class NewXTimelineFilter {
                 whitelist,
                 filterTimeline,
                 filterThread,
+                false,
+                modelAccess,
+                memo
+        );
+    }
+
+    static Object filterTimelineItems(
+            Object timelineItems,
+            boolean filterPromotedItems,
+            boolean hideWhoToFollow,
+            PostFilterRuleStore.Snapshot ruleSnapshot,
+            Set<String> aiSourcesToHide,
+            boolean hideDiscoverMore,
+            boolean hideVideosForYou,
+            Set<String> verifiedTypesToHide,
+            Set<String> whitelist,
+            boolean filterTimeline,
+            boolean filterThread,
+            boolean conversationTimeline,
+            TimelineModelAccess modelAccess,
+            ResultMemo memo
+    ) {
+        return filterTimelineItems(
+                null,
+                timelineItems,
+                filterPromotedItems,
+                hideWhoToFollow,
+                ruleSnapshot,
+                aiSourcesToHide,
+                hideDiscoverMore,
+                hideVideosForYou,
+                false,
+                false,
+                verifiedTypesToHide,
+                whitelist,
+                filterTimeline,
+                filterThread,
+                conversationTimeline,
                 modelAccess,
                 memo
         );
@@ -772,6 +821,7 @@ public final class NewXTimelineFilter {
                 whitelist,
                 filterTimeline,
                 filterThread,
+                isConversationTimeline(timelineType),
                 modelAccess,
                 memo
         );
@@ -792,6 +842,46 @@ public final class NewXTimelineFilter {
             Set<String> whitelist,
             boolean filterTimeline,
             boolean filterThread,
+            TimelineModelAccess modelAccess,
+            ResultMemo memo
+    ) {
+        return filterTimelineItems(
+                timelineType,
+                timelineItems,
+                filterPromotedItems,
+                hideWhoToFollow,
+                ruleSnapshot,
+                aiSourcesToHide,
+                hideDiscoverMore,
+                hideVideosForYou,
+                hideTodaysNews,
+                hideExplorePostsForYou,
+                verifiedTypesToHide,
+                whitelist,
+                filterTimeline,
+                filterThread,
+                isConversationTimeline(timelineType),
+                modelAccess,
+                memo
+        );
+    }
+
+    static Object filterTimelineItems(
+            Object timelineType,
+            Object timelineItems,
+            boolean filterPromotedItems,
+            boolean hideWhoToFollow,
+            PostFilterRuleStore.Snapshot ruleSnapshot,
+            Set<String> aiSourcesToHide,
+            boolean hideDiscoverMore,
+            boolean hideVideosForYou,
+            boolean hideTodaysNews,
+            boolean hideExplorePostsForYou,
+            Set<String> verifiedTypesToHide,
+            Set<String> whitelist,
+            boolean filterTimeline,
+            boolean filterThread,
+            boolean conversationTimeline,
             TimelineModelAccess modelAccess,
             ResultMemo memo
     ) {
@@ -828,6 +918,7 @@ public final class NewXTimelineFilter {
                     whitelist,
                     filterTimeline,
                     filterThread,
+                    conversationTimeline,
                     modelAccess
             ));
         }
@@ -857,6 +948,7 @@ public final class NewXTimelineFilter {
                         whitelist,
                         filterTimeline,
                         filterThread,
+                        conversationTimeline,
                         modelAccess
                 ));
                 if (trackExploreSections) {
@@ -991,6 +1083,7 @@ public final class NewXTimelineFilter {
         private final Set<String> whitelist;
         private final boolean filterTimeline;
         private final boolean filterThread;
+        private final boolean conversationTimeline;
         private final TimelineModelAccess modelAccess;
 
         private FilterConfig(
@@ -1007,6 +1100,7 @@ public final class NewXTimelineFilter {
                 Set<String> whitelist,
                 boolean filterTimeline,
                 boolean filterThread,
+                boolean conversationTimeline,
                 TimelineModelAccess modelAccess
         ) {
             this.timelineTypeName = timelineTypeName;
@@ -1022,6 +1116,7 @@ public final class NewXTimelineFilter {
             this.whitelist = whitelist;
             this.filterTimeline = filterTimeline;
             this.filterThread = filterThread;
+            this.conversationTimeline = conversationTimeline;
             this.modelAccess = modelAccess;
         }
 
@@ -1041,6 +1136,7 @@ public final class NewXTimelineFilter {
                     && Objects.equals(whitelist, other.whitelist)
                     && filterTimeline == other.filterTimeline
                     && filterThread == other.filterThread
+                    && conversationTimeline == other.conversationTimeline
                     && modelAccess == other.modelAccess;
         }
     }
@@ -1108,6 +1204,7 @@ public final class NewXTimelineFilter {
             Set<String> whitelist,
             boolean filterTimeline,
             boolean filterThread,
+            boolean conversationTimeline,
             TimelineModelAccess modelAccess
     ) {
         if (original == null) return FilterResult.keep(null);
@@ -1129,24 +1226,26 @@ public final class NewXTimelineFilter {
                         whitelist,
                         filterTimeline,
                         filterThread,
+                        conversationTimeline,
                         modelAccess
                 );
             }
+            boolean openedPost = conversationTimeline && modelAccess.isPost(original);
             return filterItem(
                     original,
                     isExploreForYou,
                     isGeneric,
                     filterPromotedItems,
                     hideWhoToFollow,
-                    ruleSnapshot,
-                    aiSourcesToHide,
+                    openedPost ? null : ruleSnapshot,
+                    openedPost ? Collections.emptySet() : aiSourcesToHide,
                     hideDiscoverMore,
                     hideVideosForYou,
                     hideTodaysNews,
                     hideExplorePostsForYou,
                     verifiedTypesToHide,
                     whitelist,
-                    filterTimeline,
+                    filterTimeline && !openedPost,
                     filterTimeline,
                     filterThread,
                     false,
@@ -1175,24 +1274,26 @@ public final class NewXTimelineFilter {
             Set<String> whitelist,
             boolean filterTimeline,
             boolean filterThread,
+            boolean conversationTimeline,
             TimelineModelAccess modelAccess
     ) {
         Object originalItem = modelAccess.getModuleItem(wrapper);
+        boolean openedPost = conversationTimeline && modelAccess.isPost(originalItem);
         FilterResult result = filterItem(
                 originalItem,
                 isExploreForYou,
                 isGeneric,
                 filterPromotedItems,
                 hideWhoToFollow,
-                ruleSnapshot,
-                aiSourcesToHide,
+                openedPost ? null : ruleSnapshot,
+                openedPost ? Collections.emptySet() : aiSourcesToHide,
                 hideDiscoverMore,
                 hideVideosForYou,
                 hideTodaysNews,
                 hideExplorePostsForYou,
                 verifiedTypesToHide,
                 whitelist,
-                filterTimeline,
+                filterTimeline && !openedPost,
                 filterTimeline,
                 filterThread,
                 false,
