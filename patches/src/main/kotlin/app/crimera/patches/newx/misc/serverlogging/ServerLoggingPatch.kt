@@ -53,27 +53,32 @@ private object UploadV2SubmitFailureFingerprint : Fingerprint(
     },
 )
 
+private const val NETWORK_PACKAGE = "Lcom/x/network/"
 private const val EXCEPTION_DESCRIPTOR = "Ljava/lang/Exception;"
 
 private data class ServerErrorConstructor(
     val className: String,
-    val acceptedParameterLists: List<List<String>>,
+    val matchesParameters: (List<String>) -> Boolean,
     val marker: String,
 )
 
 private val SERVER_ERROR_CONSTRUCTORS = listOf(
     ServerErrorConstructor(
         className = "XErrors",
-        acceptedParameterLists = listOf(
-            listOf(LIST_DESCRIPTOR, STRING_DESCRIPTOR),
-        ),
+        matchesParameters = { params -> params == listOf(LIST_DESCRIPTOR, STRING_DESCRIPTOR) },
         marker = "XErrors(errors=",
     ),
     ServerErrorConstructor(
         className = "HttpException",
-        acceptedParameterLists = listOf(
-            listOf("I", INTEGER_DESCRIPTOR, LONG_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR),
-        ),
+        matchesParameters = { params ->
+            params == listOf("I", INTEGER_DESCRIPTOR, LONG_DESCRIPTOR, STRING_DESCRIPTOR, STRING_DESCRIPTOR) ||
+                (
+                    params.size == 6 &&
+                        params.subList(0, 5) ==
+                        listOf("I", STRING_DESCRIPTOR, STRING_DESCRIPTOR, INTEGER_DESCRIPTOR, LONG_DESCRIPTOR) &&
+                        params[5].startsWith(NETWORK_PACKAGE)
+                    )
+        },
         marker = "HttpException(code=",
     ),
 )
@@ -127,7 +132,7 @@ private fun patchServerErrorConstructors() {
 
         val constructors = errorClass.methods.filter { method ->
             method.name == "<init>" &&
-                method.parameterTypes.map { type -> type.toString() } in target.acceptedParameterLists
+                target.matchesParameters(method.parameterTypes.map { type -> type.toString() })
         }
         if (constructors.size != 1) {
             throw PatchException(

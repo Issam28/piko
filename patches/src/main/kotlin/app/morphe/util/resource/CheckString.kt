@@ -53,7 +53,6 @@ internal fun main(args: Array<String>) {
             "instagram",
             "newx",
             "shared",
-            "twitter",
             "twitter-bring-back",
         )
 

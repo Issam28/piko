@@ -248,7 +248,9 @@ internal data class PostOptionsStateConstructor(
 
 internal fun resolvePostOptionsStateConstructor(): PostOptionsStateConstructor {
     val stateMatch = requireSingleMatch("NewX post-options state", PostOptionsStateFingerprint.matchAll())
-    val optionsField = stateMatch.fieldForToStringLabel(POST_OPTIONS_LIST_PREFIX)
+    val optionsField =
+        stateMatch.resolveOutlinedToStringListField(POST_OPTIONS_LIST_PREFIX)
+            ?: stateMatch.fieldForToStringLabel(POST_OPTIONS_LIST_PREFIX)
     // The hooks replace this field's value with a List, not an arbitrary concrete collection.
     if (optionsField.type != LIST_DESCRIPTOR) {
         throw PatchException("NewX post-options field no longer accepts List: $optionsField")
@@ -266,6 +268,66 @@ internal fun resolvePostOptionsStateConstructor(): PostOptionsStateConstructor {
         constructor,
         optionsField,
         postOptionsParameterOffset(constructor.originalMethod, optionsField),
+    )
+}
+
+/**
+ * Resolves the `List` field for [label] when R8 outlines the `StringBuilder.append(field)` chain
+ * following `StringBuilder.append(label)` into a static helper taking `(StringBuilder, List, ...)`.
+ */
+private fun Match.resolveOutlinedToStringListField(label: String): FieldReference? {
+    val method = originalMethod
+    val code = method.implementation?.instructions?.toList() ?: return null
+    val labelIndices =
+        code.indices.filter { index ->
+            val insn = code[index]
+            (insn.opcode == Opcode.CONST_STRING || insn.opcode == Opcode.CONST_STRING_JUMBO) &&
+                insn.getReference<com.android.tools.smali.dexlib2.iface.reference.StringReference>()?.string == label
+        }
+    val labelIndex =
+        requireAtMostOne("NewX post-options toString label $label in $method", labelIndices)
+            ?: return null
+    val appendIndex =
+        ((labelIndex + 1) until minOf(code.size, labelIndex + 5)).firstOrNull { index ->
+            val ref = code[index].getReference<MethodReference>() ?: return@firstOrNull false
+            ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "append"
+        } ?: return null
+
+    // Scan until the next direct StringBuilder.append; if R8 outlined the field append into a static
+    // helper `(StringBuilder, List, ...)`, trace its List argument back to the IGET_OBJECT on `this`.
+    val helperCandidates = mutableListOf<FieldReference>()
+    for (index in (appendIndex + 1) until code.size) {
+        val insn = code[index]
+        val ref = insn.getReference<MethodReference>()
+        if (ref != null && ref.definingClass == "Ljava/lang/StringBuilder;" && ref.name == "append") {
+            break
+        }
+        if (ref != null &&
+            (insn.opcode == Opcode.INVOKE_STATIC || insn.opcode == Opcode.INVOKE_STATIC_RANGE)
+        ) {
+            val params = ref.parameterTypes.map(CharSequence::toString)
+            if (params.size >= 2 && params[0] == "Ljava/lang/StringBuilder;" && params[1] == LIST_DESCRIPTOR) {
+                val listReg = insn.argumentRegister(ref, 1) ?: continue
+                val fieldReads =
+                    ((appendIndex + 1) until index).mapNotNull { readIndex ->
+                        val read = code[readIndex]
+                        if (read.opcode != Opcode.IGET_OBJECT) return@mapNotNull null
+                        val twoReg = read as? TwoRegisterInstruction ?: return@mapNotNull null
+                        val field = read.getReference<FieldReference>() ?: return@mapNotNull null
+                        field.takeIf {
+                            field.definingClass == originalClassDef.type &&
+                                field.type == LIST_DESCRIPTOR &&
+                                method.provesValueFromInstructionOnSourcePaths(readIndex, twoReg.registerA, index, listReg)
+                        }
+                    }
+                requireAtMostOne("NewX post-options outlined field read in $method", fieldReads)
+                    ?.let(helperCandidates::add)
+            }
+        }
+    }
+    return requireAtMostOne(
+        "NewX post-options outlined list field in $method",
+        helperCandidates.distinctBy(FieldReference::toString),
     )
 }
 
@@ -520,7 +582,10 @@ private fun injectLabelsAndIcons(contributions: List<PostOptionContribution>) {
                         val parameters = reference.parameterTypes.map(CharSequence::toString)
                         index.takeIf {
                             reference.name == "<init>" &&
-                                parameters.take(3) == listOf(OBJECT_DESCRIPTOR, iconType, STRING_DESCRIPTOR) &&
+                                (
+                                    parameters.take(3) == listOf(OBJECT_DESCRIPTOR, iconType, STRING_DESCRIPTOR) ||
+                                        parameters == listOf(iconType)
+                                    ) &&
                                 iconResultRegister in instruction.registersUsed
                         }
                     },

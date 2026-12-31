@@ -407,7 +407,7 @@ private fun ClassDef.isInlineActionSizingModel(): Boolean =
             } == true
     }
 
-private fun Method.parameterRegister(parameterIndex: Int): Int {
+internal fun Method.parameterRegister(parameterIndex: Int): Int {
     if (parameterIndex !in parameterTypes.indices) {
         throw PatchException("NewX captured inline-action parameter index is out of range: $parameterIndex in $this")
     }
@@ -713,4 +713,67 @@ internal fun Instruction.argumentRegister(reference: MethodReference, parameterI
         word += if (parameter.toString() == "J" || parameter.toString() == "D") 2 else 1
     }
     return registers.getOrNull(word)
+}
+
+internal fun Instruction.argumentRegistersByType(
+    reference: MethodReference,
+    typeDescriptor: String,
+): List<Int> =
+    reference.parameterTypes.indices.mapNotNull { index ->
+        if (reference.parameterTypes[index].toString() == typeDescriptor) {
+            argumentRegister(reference, index)
+        } else {
+            null
+        }
+    }
+
+/**
+ * Returns a register proven to hold [paramRegister]'s entry value at [atIndex], preferring
+ * [paramRegister] itself and falling back to a hoisted local copy if R8 overwrote the parameter
+ * register earlier in the method. Returns `null` if no register can be proven live.
+ */
+internal fun Method.findLiveParameterRegister(
+    atIndex: Int,
+    paramRegister: Int,
+): Int? {
+    val impl = implementation ?: return null
+    if (provesParameterValue(atIndex, paramRegister, paramRegister)) return paramRegister
+    return (0 until impl.registerCount).firstOrNull { reg ->
+        reg != paramRegister && provesParameterValue(atIndex, reg, paramRegister)
+    }
+}
+
+/**
+ * The next instruction that reads or writes [register] after [index], following unconditional gotos.
+ * Instructions that leave the register alone may sit in between, so callers do not depend on
+ * distance. Null when control splits or ends first.
+ */
+internal fun Method.nextUseOf(register: Int, index: Int): Int? {
+    val code = implementation?.instructions?.toList() ?: return null
+    val successors = normalControlFlowSuccessors() ?: return null
+    val visited = mutableSetOf(index)
+    var current = successors.getOrNull(index)?.singleOrNull() ?: return null
+    while (visited.add(current)) {
+        val instruction = code[current]
+        val destination = instruction.destinationRegisterOrNull()
+        val overwritesHigh = destination != null && instruction.opcode.setsWideRegister() && destination + 1 == register
+        if (register in instruction.registersUsed || overwritesHigh) return current
+        current = successors[current].singleOrNull() ?: return null
+    }
+    return null
+}
+
+/** True when some instruction reads the entry value of parameter [parameterIndex], not counting copies of it. */
+internal fun Method.readsParameter(parameterIndex: Int): Boolean {
+    val parameter = parameterRegister(parameterIndex)
+    return implementation?.instructions?.withIndex()?.any { (index, instruction) ->
+        // An instruction that only writes the register, such as a constant load, does not read the parameter.
+        val writtenOnly =
+            instruction.destinationRegisterOrNull()
+                ?.takeUnless { instruction.opcode == Opcode.CHECK_CAST || instruction.opcode.name.endsWith("_2ADDR") }
+        instruction.opcode !in MOVE_OPCODES &&
+            instruction.registersUsed.any { register ->
+                register != writtenOnly && provesParameterValue(index, register, parameter)
+            }
+    } == true
 }

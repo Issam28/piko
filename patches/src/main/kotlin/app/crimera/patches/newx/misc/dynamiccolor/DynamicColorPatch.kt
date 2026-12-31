@@ -2023,6 +2023,7 @@ private fun patchMediaViewerTextColors() {
     var hookCount = 0
     for (descriptor in chromeClasses) {
         for (method in mutableClassDefBy(descriptor).methods) {
+            if (method.implementation == null) continue
             val methodInstructions = method.instructions.toList()
             val textCalls =
                 methodInstructions.withIndex().filter { (_, instruction) ->
@@ -2958,8 +2959,14 @@ private fun MutableMethod.injectActivatedLikeTintSource(unfavoriteIndex: Int): R
                 val join = (indexed.value as? BuilderOffsetInstruction)?.target?.location?.index
                     ?: return@filter false
                 join in (comparisonTarget + 1)..unary.index &&
-                    methodInstructions.subList(join, unary.index).none {
-                        it is OffsetInstruction || !it.opcode.canContinue() || it.writesRegister(booleanRegister)
+                    methodInstructions.subList(join, unary.index).none { insn ->
+                        if (insn.writesRegister(booleanRegister)) return@none true
+                        if (insn is BuilderOffsetInstruction) {
+                            val target = insn.target.location.index
+                            target !in join until activeEnd
+                        } else {
+                            insn is OffsetInstruction || !insn.opcode.canContinue()
+                        }
                     }
             }
             if (mergeGotos.size != 1) return@flatMap emptyList()
@@ -2997,7 +3004,8 @@ private fun MutableMethod.injectActivatedLikeTintSource(unfavoriteIndex: Int): R
             methodInstructions.withIndex().filter { indexed ->
                 indexed.index in (unary.index + 1) until activeEnd &&
                     (
-                        (indexed.value.opcode == Opcode.SGET_WIDE &&
+                        ((indexed.value.opcode == Opcode.SGET_WIDE ||
+                            indexed.value.opcode == Opcode.IGET_WIDE) &&
                             indexed.value.getReference<FieldReference>()?.type == "J") ||
                             indexed.value.opcode == Opcode.CONST_WIDE
                     )
@@ -3007,34 +3015,50 @@ private fun MutableMethod.injectActivatedLikeTintSource(unfavoriteIndex: Int): R
                 composeRendererCallsForWideValue(indexed.index, colorRegister).isNotEmpty()
             }
         }
+    }.distinctBy { it.index }
+    if (colorCandidates.isEmpty()) {
+        throw PatchException(
+            "Expected at least one NewX activated-like tint load in the active branch of $this, found 0: []",
+        )
     }
-    val colorLoad =
-        requireExactlyOne("NewX activated-like tint load in the active branch of $this", colorCandidates)
-    val activeLikeField = colorLoad.value.getReference<FieldReference>()
-    val activeLikeLiteral = (colorLoad.value as? WideLiteralInstruction)?.wideLiteral
-    if (activeLikeField == null && activeLikeLiteral == null) {
+    val rendererCallIndices = colorCandidates.map { colorLoad ->
+        val colorRegister = (colorLoad.value as? OneRegisterInstruction)?.registerA
+            ?: throw PatchException("NewX activated-like tint is not a one-register wide load: $this")
+        requireExactlyOne(
+            "NewX activated-like tint Compose renderer call",
+            composeRendererCallsForWideValue(colorLoad.index, colorRegister),
+        ).index
+    }.distinct()
+    val rendererCallIndex =
+        requireExactlyOne("NewX activated-like tint Compose renderer call in $this", rendererCallIndices)
+
+    val activeLikeFields = colorCandidates.mapNotNull { it.value.getReference<FieldReference>() }.distinctBy { it.toString() }
+    val activeLikeLiterals = colorCandidates.mapNotNull { (it.value as? WideLiteralInstruction)?.wideLiteral }.distinct()
+    if (activeLikeFields.isEmpty() && activeLikeLiterals.isEmpty()) {
         throw PatchException("NewX activated-like tint source is missing: $this")
     }
-    val colorRegister = (colorLoad.value as? OneRegisterInstruction)?.registerA
-        ?: throw PatchException("NewX activated-like tint is not a one-register wide load: $this")
-    val rendererCallIndex = requireExactlyOne(
-        "NewX activated-like tint Compose renderer call",
-        composeRendererCallsForWideValue(colorLoad.index, colorRegister),
-    ).index
-    insertHook(
-        index = colorLoad.index + 1,
-        // The old insertion left labels on the active-branch color load, so the tint still covers
-        // exactly the paths that load the field.
-        relocateBranchTargets = false,
-    ) {
-        invokeStatic(
-            methodReference(INLINE_ACTION_ACTIVE_TINT_METHOD),
-            colorRegister,
-            colorRegister + 1,
-        )
-        moveResult(colorRegister, "J")
+    colorCandidates.sortedByDescending { it.index }.forEach { colorLoad ->
+        val colorRegister = (colorLoad.value as? OneRegisterInstruction)?.registerA
+            ?: throw PatchException("NewX activated-like tint is not a one-register wide load: $this")
+        insertHook(
+            index = colorLoad.index + 1,
+            // The old insertion left labels on the active-branch color load, so the tint still covers
+            // exactly the paths that load the field.
+            relocateBranchTargets = false,
+        ) {
+            invokeStatic(
+                methodReference(INLINE_ACTION_ACTIVE_TINT_METHOD),
+                colorRegister,
+                colorRegister + 1,
+            )
+            moveResult(colorRegister, "J")
+        }
     }
-    return ResolvedActivatedLikeTintSource(activeLikeField, activeLikeLiteral, rendererCallIndex)
+    return ResolvedActivatedLikeTintSource(
+        field = activeLikeFields.singleOrNull(),
+        literal = activeLikeLiterals.singleOrNull(),
+        rendererCallIndex = rendererCallIndex,
+    )
 }
 
 private fun List<Instruction>.resolveBooleanNormalizationValue(

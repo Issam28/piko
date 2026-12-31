@@ -145,6 +145,16 @@ private fun MethodReference.toSmaliDescriptor(): String =
 private fun Method.smaliReference(): String =
     "$definingClass->$name(${parameterTypes.joinToString("")})$returnType"
 
+private fun ClassDef.hasToStringString(literal: String): Boolean =
+    methods.any { method ->
+        method.name == "toString" &&
+            method.parameterTypes.isEmpty() &&
+            method.implementation?.instructions?.any { instruction ->
+                (instruction.opcode == Opcode.CONST_STRING || instruction.opcode == Opcode.CONST_STRING_JUMBO) &&
+                    ((instruction as? ReferenceInstruction)?.reference as? com.android.tools.smali.dexlib2.iface.reference.StringReference)?.string == literal
+            } == true
+    }
+
 private fun isNewXTimelineBody(
     method: Method,
     classType: String,
@@ -163,14 +173,15 @@ private fun isNewXTimelineBody(
     if (parameters.count { it == MODIFIER } != 1) return false
     if (parameters.count { it == COMPOSER } != 1) return false
     val composerIndex = parameters.indexOf(COMPOSER)
-    if (parameters.drop(composerIndex + 1) != listOf(INT_DESCRIPTOR)) return false
+    val trailing = parameters.drop(composerIndex + 1)
+    if (trailing.isEmpty() || trailing.any { it != INT_DESCRIPTOR }) return false
     val instructions = method.implementation?.instructions?.toList() ?: return false
     return instructions.withIndex().any { (index, instruction) ->
         if (instruction.opcode != Opcode.NEW_INSTANCE) return@any false
         val type = (instruction as? ReferenceInstruction)?.reference as? com.android.tools.smali.dexlib2.iface.reference.TypeReference
         val lambdaType = type?.type ?: return@any false
         if (!lambdaType.startsWith(URT_UI_SCOPE)) return@any false
-        instructions.drop(index + 1).take(32).any { constructorInstruction ->
+        instructions.drop(index + 1).any { constructorInstruction ->
             if (constructorInstruction.opcode != Opcode.INVOKE_DIRECT &&
                 constructorInstruction.opcode != Opcode.INVOKE_DIRECT_RANGE
             ) return@any false
@@ -180,7 +191,7 @@ private fun isNewXTimelineBody(
             val constructorParameters = constructor.parameterTypes.map(CharSequence::toString)
             constructor.definingClass == lambdaType &&
                 constructor.name == "<init>" &&
-                constructorParameters.firstOrNull() == FUNCTION3 &&
+                constructorParameters.any { it == FUNCTION3 } &&
                 constructorParameters.count { it == timelineListDescriptor } == 1 &&
                 constructorParameters.none { it == MODIFIER } &&
                 constructorParameters.any { it.startsWith(PAGING_SCOPE) } &&
@@ -295,7 +306,8 @@ private fun resolveComposeContracts(classDefs: List<ClassDef>): ResolvedComposeC
                     method.returnType == VOID_DESCRIPTOR &&
                     method.parameterDescriptors() ==
                         List(PADDING_SIDE_COUNT) { FLOAT_DESCRIPTOR }
-            }
+            } &&
+            classDef.hasToStringString("PaddingValues(start=")
     }
     val paddingImplementation =
         requireExactlyOne("NewX PaddingValues four-side implementation", paddingImplementations)
@@ -814,7 +826,7 @@ private fun resolveTimelineItemCallbackIndex(method: Method, timelineListDescrip
     fun isTimelineStateConstructor(reference: MethodReference): Boolean {
         val parameters = reference.parameterTypes.map(CharSequence::toString)
         return reference.name == "<init>" &&
-            parameters.firstOrNull() == FUNCTION3 &&
+            parameters.any { it == FUNCTION3 } &&
             parameters.count { it == timelineListDescriptor } == 1 &&
             parameters.none { it == MODIFIER } &&
             parameters.any { it.startsWith(PAGING_SCOPE) } &&

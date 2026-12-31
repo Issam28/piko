@@ -164,27 +164,30 @@ val newXHideSearchBarPatch =
                 )
             }
 
-            // 2. Hide the filtered search bar composables used on Search Results and Search Query
-            // when search filters are active.
+            // 2. Hide the separate filtered search bar composables used on Search Results and
+            // Search Query in builds that ship them (12.57+ unified them into the shared search bar).
             val filteredOwnerCandidates =
                 FilteredSearchBarOwnerFingerprint
-                    .scopedMatchAll()
+                    .scopedMatchAllOrNull()
+                    .orEmpty()
                     .map { it.originalClassDef }
                     .distinctBy { it.type }
-            resolveFilteredSearchBarTargets(filteredOwnerCandidates)
-                .groupBy({ it.first }, { it.second })
-                .forEach { (ownerDescriptor, methods) ->
-                    val mutableFilteredOwner = mutableClassDefBy(ownerDescriptor)
-                    methods.forEach { method ->
-                        hideSearchBar.returnVoidIfEnabled(
-                            mutableFilteredOwner.requireMutableMethod(
-                                method,
-                                "NewX filtered search bar",
-                            ),
-                            0,
-                        )
+            if (filteredOwnerCandidates.isNotEmpty()) {
+                resolveFilteredSearchBarTargets(filteredOwnerCandidates)
+                    .groupBy({ it.first }, { it.second })
+                    .forEach { (ownerDescriptor, methods) ->
+                        val mutableFilteredOwner = mutableClassDefBy(ownerDescriptor)
+                        methods.forEach { method ->
+                            hideSearchBar.returnVoidIfEnabled(
+                                mutableFilteredOwner.requireMutableMethod(
+                                    method,
+                                    "NewX filtered search bar",
+                                ),
+                                0,
+                            )
+                        }
                     }
-                }
+            }
 
             // 3. Block navigation to search-entry screens across every concrete Navigator
             // implementation so re-tapping or long-pressing the Explore bottom tab (or tapping

@@ -567,8 +567,8 @@ private fun Method.timelineModuleLazyHelpers(): List<Method> {
                 continue
             }
             val reference = instruction.getReference<MethodReference>() ?: continue
-            val firstParameter = reference.parameterTypes.firstOrNull()?.toString() ?: continue
-            if (!firstParameter.startsWith(LAZY_PACKAGE)) continue
+            // The lazy scope is not always the first parameter: 12.57 passes the timeline model first.
+            if (reference.parameterTypes.none { it.toString().startsWith(LAZY_PACKAGE) }) continue
             val signature =
                 "${reference.definingClass}->${reference.name}" +
                     "(${reference.parameterTypes.joinToString("")})${reference.returnType}"
