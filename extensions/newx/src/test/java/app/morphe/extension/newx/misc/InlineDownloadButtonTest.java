@@ -837,6 +837,38 @@ public final class InlineDownloadButtonTest {
         }
     }
 
+    @Test
+    public void findActionEntryCachesReferenceFieldsAndIgnoresPrimitivesAndStatics() {
+        Object downloadAction = new Object();
+        InlineDownloadButton.registerDownloadAction(downloadAction);
+
+        SampleActionEvent matching = new SampleActionEvent(42, downloadAction);
+        SampleActionEvent other = new SampleActionEvent(7, new Object());
+
+        assertSame(downloadAction, InlineDownloadButton.findActionEntry(matching));
+        assertNull(InlineDownloadButton.findActionEntry(other));
+        assertNull(InlineDownloadButton.findActionEntry(null));
+
+        Field[] first = InlineDownloadButton.cachedEventFields(SampleActionEvent.class);
+        Field[] second = InlineDownloadButton.cachedEventFields(SampleActionEvent.class);
+        assertSame(first, second);
+        assertEquals(1, first.length);
+    }
+
+    private static final class SampleActionEvent {
+        @SuppressWarnings("unused")
+        private static final Object IGNORED_STATIC = new Object();
+        @SuppressWarnings("unused")
+        private final int count;
+        @SuppressWarnings("unused")
+        private final Object entry;
+
+        SampleActionEvent(int count, Object entry) {
+            this.count = count;
+            this.entry = entry;
+        }
+    }
+
     /** Probes that hasMedia does not consult a reflective getMedia() accessor. */
     public static final class MediaPost {
         private final List<?> media;

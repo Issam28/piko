@@ -1,13 +1,30 @@
 package app.morphe.extension.newx.timeline;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.SharedPreferences;
+
+import org.junit.After;
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
 public final class TimelineScrollPositionStoreTest {
+    @After
+    public void resetStore() {
+        TimelineScrollPositionStore.setFlushSchedulerForTest(null);
+        TimelineScrollPositionStore.setPreferencesForTest(null);
+    }
     private enum TimelineType {
         FOR_YOU,
         FOLLOWING,
@@ -138,5 +155,229 @@ public final class TimelineScrollPositionStoreTest {
         assertFalse(TimelineScrollPositionStore.isPostAnchor("flip-prompt-message-suspended-prompt"));
         assertFalse(TimelineScrollPositionStore.isPostAnchor("promoted-tweet-2111445910299488679"));
         assertFalse(TimelineScrollPositionStore.isPostAnchor(null));
+    }
+
+    @Test
+    public void rapidSavesCoalesceIntoSingleApplyWhileRestoreReadsLatestInMemory() {
+        InMemoryPreferences prefs = new InMemoryPreferences();
+        List<Runnable> scheduled = new ArrayList<>();
+        TimelineScrollPositionStore.setPreferencesForTest(prefs);
+        TimelineScrollPositionStore.setFlushSchedulerForTest((task, delayMs) -> {
+            assertEquals(TimelineScrollPositionStore.FLUSH_DELAY_MS, delayMs);
+            scheduled.add(task);
+        });
+
+        for (int i = 0; i < 50; i++) {
+            TimelineScrollPositionStore.save(TimelineType.FOR_YOU, null, 101L, i, i * 10);
+            TimelineScrollPositionStore.saveAnchor(
+                    TimelineType.FOR_YOU,
+                    null,
+                    101L,
+                    "tweet-" + (1000 + i),
+                    2000L + i,
+                    i
+            );
+        }
+
+        // All 100 updates must coalesce into a single pending flush without touching SharedPreferences yet.
+        assertEquals(1, scheduled.size());
+        assertEquals(0, prefs.applyCount.get());
+
+        // Restore must immediately observe the latest buffered position and anchor before flush runs.
+        assertArrayEquals(
+                new int[]{49, 490},
+                TimelineScrollPositionStore.restore(TimelineType.FOR_YOU, null, 101L)
+        );
+        assertEquals(
+                "tweet-1049",
+                TimelineScrollPositionStore.pendingAnchorEntryId(TimelineType.FOR_YOU, null, 101L)
+        );
+        assertEquals(
+                2049L,
+                TimelineScrollPositionStore.pendingAnchorSortIndex(TimelineType.FOR_YOU, null, 101L)
+        );
+
+        // Running the single scheduled flush commits both position and anchor in one apply().
+        scheduled.remove(0).run();
+        assertEquals(1, prefs.applyCount.get());
+        assertEquals(49, prefs.getInt("account.101.FOR_YOU.index", -1));
+        assertEquals(490, prefs.getInt("account.101.FOR_YOU.offset", -1));
+        assertEquals("tweet-1049", prefs.getString("account.101.FOR_YOU.entry_id", null));
+        assertEquals(2049L, prefs.getLong("account.101.FOR_YOU.sort_index", -1L));
+        assertEquals(49, prefs.getInt("account.101.FOR_YOU.item_index", -1));
+
+        // Redundant flush with no new edits must not call apply() again.
+        TimelineScrollPositionStore.flushPendingWrites();
+        assertEquals(1, prefs.applyCount.get());
+    }
+
+    @Test
+    public void clearingAnchorUpdatesInMemoryStateAndRemovesPersistedAnchorOnFlush() {
+        InMemoryPreferences prefs = new InMemoryPreferences();
+        List<Runnable> scheduled = new ArrayList<>();
+        TimelineScrollPositionStore.setPreferencesForTest(prefs);
+        TimelineScrollPositionStore.setFlushSchedulerForTest((task, delayMs) -> scheduled.add(task));
+
+        TimelineScrollPositionStore.save(TimelineType.FOLLOWING, null, 202L, 12, 34);
+        TimelineScrollPositionStore.saveAnchor(
+                TimelineType.FOLLOWING,
+                null,
+                202L,
+                "tweet-999",
+                555L,
+                12
+        );
+        scheduled.remove(0).run();
+        assertEquals("tweet-999", prefs.getString("account.202.FOLLOWING.entry_id", null));
+
+        // A cursor-gap anchor clears the anchor both in memory and (after flush) in prefs.
+        TimelineScrollPositionStore.saveAnchor(
+                TimelineType.FOLLOWING,
+                null,
+                202L,
+                "cursor-gap-123",
+                600L,
+                13
+        );
+        assertArrayEquals(
+                new int[]{12, 34},
+                TimelineScrollPositionStore.restore(TimelineType.FOLLOWING, null, 202L)
+        );
+        assertNull(TimelineScrollPositionStore.pendingAnchorEntryId(TimelineType.FOLLOWING, null, 202L));
+
+        scheduled.remove(0).run();
+        assertNull(prefs.getString("account.202.FOLLOWING.entry_id", null));
+        assertEquals(2, prefs.applyCount.get());
+    }
+
+    private static final class InMemoryPreferences implements SharedPreferences {
+        private final Map<String, Object> values = new HashMap<>();
+        private final AtomicInteger applyCount = new AtomicInteger();
+
+        @Override
+        public Map<String, ?> getAll() {
+            return new HashMap<>(values);
+        }
+
+        @Override
+        public String getString(String key, String defValue) {
+            Object v = values.get(key);
+            return v instanceof String ? (String) v : defValue;
+        }
+
+        @Override
+        public Set<String> getStringSet(String key, Set<String> defValues) {
+            return defValues;
+        }
+
+        @Override
+        public int getInt(String key, int defValue) {
+            Object v = values.get(key);
+            return v instanceof Integer ? (Integer) v : defValue;
+        }
+
+        @Override
+        public long getLong(String key, long defValue) {
+            Object v = values.get(key);
+            return v instanceof Long ? (Long) v : defValue;
+        }
+
+        @Override
+        public float getFloat(String key, float defValue) {
+            Object v = values.get(key);
+            return v instanceof Float ? (Float) v : defValue;
+        }
+
+        @Override
+        public boolean getBoolean(String key, boolean defValue) {
+            Object v = values.get(key);
+            return v instanceof Boolean ? (Boolean) v : defValue;
+        }
+
+        @Override
+        public boolean contains(String key) {
+            return values.containsKey(key);
+        }
+
+        @Override
+        public Editor edit() {
+            return new Editor() {
+                private final Map<String, Object> staged = new HashMap<>();
+                private final List<String> removed = new ArrayList<>();
+                private boolean cleared;
+
+                @Override
+                public Editor putString(String key, String value) {
+                    staged.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putStringSet(String key, Set<String> valuesSet) {
+                    staged.put(key, valuesSet);
+                    return this;
+                }
+
+                @Override
+                public Editor putInt(String key, int value) {
+                    staged.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putLong(String key, long value) {
+                    staged.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putFloat(String key, float value) {
+                    staged.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor putBoolean(String key, boolean value) {
+                    staged.put(key, value);
+                    return this;
+                }
+
+                @Override
+                public Editor remove(String key) {
+                    removed.add(key);
+                    staged.remove(key);
+                    return this;
+                }
+
+                @Override
+                public Editor clear() {
+                    cleared = true;
+                    staged.clear();
+                    return this;
+                }
+
+                @Override
+                public boolean commit() {
+                    apply();
+                    return true;
+                }
+
+                @Override
+                public void apply() {
+                    applyCount.incrementAndGet();
+                    if (cleared) values.clear();
+                    for (String k : removed) values.remove(k);
+                    values.putAll(staged);
+                }
+            };
+        }
+
+        @Override
+        public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
+        }
+
+        @Override
+        public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {
+        }
     }
 }

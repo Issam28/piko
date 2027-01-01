@@ -59,6 +59,7 @@ private const val KOTLIN_UNIT_DESCRIPTOR = "Lkotlin/Unit;"
 private const val NON_FATAL_ERROR_DESCRIPTOR = "Lcom/x/logger/NonFatalError;"
 
 private const val SCRIBING_SCOPE = "Lcom/x/scribing/"
+private const val SCRIBING_WORKMANAGER_SCOPE = "Lcom/x/scribing/workmanager/"
 private const val SCRIBING_NETWORK_SCOPE = "Lcom/x/scribing/network/"
 private const val CES_SCOPE = "Lcom/x/ces/"
 private const val PERFTOWN_SCOPE = "Lcom/x/perftown/"
@@ -86,6 +87,9 @@ private const val USER_EVENT_REPORTER_TAG = "UserEventReporterImpl"
 private const val EMPTY_EVENT_NAME_MSG = "Skipping event with empty event name"
 private val FLUSH_TRIGGERS_TAGS = setOf("ScribeEventsFlushTriggersImpl", "ScribeEventsFlushTriggers")
 private const val PERIODIC_FLUSH_MSG = "Starting periodic flush jobs: memoryToDb="
+private const val SCRIBES_SAFETY_NET_INTERVAL_FLAG = "xlite_scribe_safety_net_flush_interval_seconds"
+private const val SCRIBES_WORKER_PREFIX = "ScribesWorker-"
+private const val SCRIBES_ONE_TIME_SUFFIX = "-oneTime"
 private const val NET_OP_REPORTER_TAG = "ClientNetworkOperationReporter"
 private const val NET_OP_MSG = "Scribing client network operation: type="
 private const val NET_REQ_REPORTER_TAG = "ClientNetworkRequestReporter"
@@ -151,6 +155,13 @@ private object ScribeFlushTriggersStartFingerprint : Fingerprint(
     parameters = emptyList(),
     filters = listOf(string(PERIODIC_FLUSH_MSG)),
     custom = { method, _ -> FLUSH_TRIGGERS_TAGS.any { tag -> methodContainsExactString(method, tag) } },
+)
+
+private object ScribesWorkerPeriodicSchedulerFingerprint : Fingerprint(
+    definingClass = SCRIBING_WORKMANAGER_SCOPE,
+    returnType = VOID_DESCRIPTOR,
+    filters = listOf(string(SCRIBES_SAFETY_NET_INTERVAL_FLAG)),
+    custom = { method, _ -> methodContainsExactString(method, SCRIBES_WORKER_PREFIX) },
 )
 
 private object ClientNetworkOperationReporterFingerprint : Fingerprint(
@@ -228,6 +239,7 @@ internal data class ResolvedUserEventReporterTargets(
     val submitEventMethod: Method,
     val structuredEventMethod: Method,
     val flushTriggerMethod: Method,
+    val enqueueWorkerMethod: Method,
 )
 
 internal data class ResolvedCrashlyticsLoggerTargets(
@@ -331,6 +343,13 @@ val newXDisableTelemetryPatch =
                     "UserEventReporter flush trigger",
                 ),
             )
+            injectReturnVoidIfTelemetryDisabled(
+                mutableReporterClass,
+                mutableReporterClass.requireMutableMethod(
+                    reporterTargets.enqueueWorkerMethod,
+                    "UserEventReporter ScribesWorker enqueue",
+                ),
+            )
 
             val flushTriggersMatch =
                 requireExactlyOne(
@@ -338,6 +357,16 @@ val newXDisableTelemetryPatch =
                     ScribeFlushTriggersStartFingerprint.scopedMatchAll(),
                 )
             injectReturnVoidIfTelemetryDisabled(flushTriggersMatch.classDef, flushTriggersMatch.method)
+
+            val scribesPeriodicSchedulerMatch =
+                requireExactlyOne(
+                    "NewX ScribesWorker periodic safety-net scheduler",
+                    ScribesWorkerPeriodicSchedulerFingerprint.scopedMatchAll(),
+                )
+            injectReturnVoidIfTelemetryDisabled(
+                scribesPeriodicSchedulerMatch.classDef,
+                scribesPeriodicSchedulerMatch.method,
+            )
 
             val scribesWorkerClass = mutableClassDefBy(SCRIBES_WORKER_DESCRIPTOR)
             val scribesDoWork = resolveWorkerDoWorkMethod(scribesWorkerClass, "ScribesWorker")
@@ -540,11 +569,24 @@ internal fun resolveUserEventReporterTargets(
             },
         )
 
+    val enqueueWorkerMethod =
+        requireExactlyOne(
+            "NewX UserEventReporterImpl ScribesWorker enqueue method in ${ownerClass.type}",
+            ownerClass.methods.filter { candidate ->
+                candidate.name != "<init>" &&
+                    candidate.returnType == VOID_DESCRIPTOR &&
+                    candidate.parameterDescriptors() == listOf(BOOLEAN_DESCRIPTOR) &&
+                    methodContainsExactString(candidate, SCRIBES_WORKER_PREFIX) &&
+                    methodContainsExactString(candidate, SCRIBES_ONE_TIME_SUFFIX)
+            },
+        )
+
     return ResolvedUserEventReporterTargets(
         ownerDescriptor = ownerClass.type,
         submitEventMethod = submitMethod,
         structuredEventMethod = structuredMethod,
         flushTriggerMethod = flushTriggerMethod,
+        enqueueWorkerMethod = enqueueWorkerMethod,
     )
 }
 

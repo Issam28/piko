@@ -1,7 +1,10 @@
 package app.morphe.extension.newx.timeline;
 
+import android.app.Application;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 
 import androidx.annotation.Nullable;
 
@@ -9,7 +12,12 @@ import app.morphe.extension.newx.settings.NewXLogger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.crimera.settings.SettingsRegistry;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public final class TimelineScrollPositionStore {
     private static final String PREFERENCES_NAME = "piko_newx_timeline_positions";
@@ -24,19 +32,18 @@ public final class TimelineScrollPositionStore {
     private static final String ITEM_INDEX_SUFFIX = ".item_index";
     private static final String PROFILE_KEY_PREFIX = "profile.";
     private static final String TIMELINE_KEY_PREFIX = "timeline.";
+    static final long FLUSH_DELAY_MS = 600L;
     private static final Object SAVE_LOCK = new Object();
+    private static final Runnable FLUSH_RUNNABLE = TimelineScrollPositionStore::flushPendingWrites;
     private static volatile SharedPreferences cachedPreferences;
     private static volatile long lastAccountId;
-    private static SharedPreferences lastSavedPreferences;
-    private static String lastSavedKey;
-    private static int lastSavedIndex = -1;
-    private static int lastSavedOffset = -1;
-    private static SharedPreferences lastAnchorPreferences;
-    private static String lastAnchorKey;
-    private static String lastAnchorEntryId;
-    private static long lastAnchorSortIndex;
-    private static int lastAnchorItemIndex;
-    private static boolean hasLastAnchor;
+    private static SharedPreferences activePreferences;
+    private static final HashMap<String, EntryState> inMemoryEntries = new HashMap<>();
+    private static final HashMap<String, PendingWrite> dirtyWrites = new HashMap<>();
+    private static boolean flushScheduled;
+    private static boolean lifecycleFlushRegistered;
+    private static volatile ScheduledExecutorService defaultFlushExecutor;
+    private static volatile FlushScheduler flushScheduler = TimelineScrollPositionStore::scheduleOnExecutor;
     private static String stagedEntryId;
     private static long stagedSortIndex;
     private static boolean hasAnchorSearch;
@@ -45,6 +52,30 @@ public final class TimelineScrollPositionStore {
     private static boolean anchorSearchExact;
     private static final ConcurrentHashMap<String, PendingAnchor> pendingAnchors =
             new ConcurrentHashMap<>();
+
+    interface FlushScheduler {
+        void schedule(Runnable task, long delayMs);
+    }
+
+    private static final class EntryState {
+        boolean hasPosition;
+        int index;
+        int offset;
+        boolean hasAnchorState;
+        @Nullable String entryId;
+        long sortIndex;
+        int itemIndex;
+    }
+
+    private static final class PendingWrite {
+        boolean positionDirty;
+        int index;
+        int offset;
+        boolean anchorDirty;
+        @Nullable String entryId;
+        long sortIndex;
+        int itemIndex;
+    }
 
     private TimelineScrollPositionStore() {
     }
@@ -138,30 +169,68 @@ public final class TimelineScrollPositionStore {
                 return null;
             }
 
-            // Saved positions are never negative, so -1 doubles as the missing-entry
-            // sentinel. One fewer prefs lookup and key concat than contains() + getInt().
-            String indexKey = key + INDEX_SUFFIX;
-            int index = preferences.getInt(indexKey, -1);
-            if (index < 0) {
-                if (armAnchor) pendingAnchors.remove(key);
-                if (NewXLogger.isLoggingEnabled()) {
-                    NewXLogger.logger("NewX restore miss timeline=" + timelineName + " account=" + accountId
-                            + " key=" + key
-                            + " reason=no-entry");
+            // Check the in-memory write-back cache first so tab switches or refreshes immediately
+            // see positions buffered ahead of the debounced SharedPreferences flush.
+            int index = -1;
+            int offset = 0;
+            boolean hasMemoryPosition = false;
+            boolean hasMemoryAnchor = false;
+            String memoryEntryId = null;
+            long memorySortIndex = 0L;
+            int memoryItemIndex = 0;
+            synchronized (SAVE_LOCK) {
+                if (preferences == activePreferences) {
+                    EntryState cached = inMemoryEntries.get(key);
+                    if (cached != null) {
+                        if (cached.hasPosition) {
+                            hasMemoryPosition = true;
+                            index = cached.index;
+                            offset = cached.offset;
+                        }
+                        if (cached.hasAnchorState) {
+                            hasMemoryAnchor = true;
+                            memoryEntryId = cached.entryId;
+                            memorySortIndex = cached.sortIndex;
+                            memoryItemIndex = cached.itemIndex;
+                        }
+                    }
                 }
-                return null;
             }
 
-            int offset = preferences.getInt(key + OFFSET_SUFFIX, 0);
+            if (!hasMemoryPosition) {
+                // Saved positions are never negative, so -1 doubles as the missing-entry
+                // sentinel. One fewer prefs lookup and key concat than contains() + getInt().
+                String indexKey = key + INDEX_SUFFIX;
+                index = preferences.getInt(indexKey, -1);
+                if (index < 0) {
+                    if (armAnchor) pendingAnchors.remove(key);
+                    if (NewXLogger.isLoggingEnabled()) {
+                        NewXLogger.logger("NewX restore miss timeline=" + timelineName + " account=" + accountId
+                                + " key=" + key
+                                + " reason=no-entry");
+                    }
+                    return null;
+                }
+                offset = preferences.getInt(key + OFFSET_SUFFIX, 0);
+            }
+
             if (armAnchor) {
-                String entryId = preferences.getString(key + ENTRY_ID_SUFFIX, null);
+                String entryId = hasMemoryAnchor
+                        ? memoryEntryId
+                        : preferences.getString(key + ENTRY_ID_SUFFIX, null);
                 if (entryId == null) {
                     pendingAnchors.remove(key);
                 } else {
+                    long sortIndex = hasMemoryAnchor
+                            ? memorySortIndex
+                            : preferences.getLong(key + SORT_INDEX_SUFFIX, 0L);
+                    int itemIndex = hasMemoryAnchor
+                            ? memoryItemIndex
+                            : preferences.getInt(key + ITEM_INDEX_SUFFIX, 0);
                     pendingAnchors.put(key, new PendingAnchor(
                             entryId,
-                            preferences.getLong(key + SORT_INDEX_SUFFIX, 0L),
-                            preferences.getInt(key + ITEM_INDEX_SUFFIX, 0),
+                            sortIndex,
+                            itemIndex,
                             index,
                             offset
                     ));
@@ -202,29 +271,41 @@ public final class TimelineScrollPositionStore {
             SharedPreferences preferences = preferences();
             if (preferences == null) return;
 
+            boolean shouldSchedule = false;
             synchronized (SAVE_LOCK) {
-                if (hasLastAnchor && preferences == lastAnchorPreferences && key.equals(lastAnchorKey)
-                        && equal(entryId, lastAnchorEntryId)
-                        && sortIndex == lastAnchorSortIndex && itemIndex == lastAnchorItemIndex) {
+                resetCacheIfPreferencesChangedLocked(preferences);
+                EntryState state = inMemoryEntries.get(key);
+                if (state != null && state.hasAnchorState
+                        && equal(entryId, state.entryId)
+                        && sortIndex == state.sortIndex && itemIndex == state.itemIndex) {
                     return;
                 }
-                SharedPreferences.Editor editor = preferences.edit();
-                if (entryId == null) {
-                    editor.remove(key + ENTRY_ID_SUFFIX)
-                            .remove(key + SORT_INDEX_SUFFIX)
-                            .remove(key + ITEM_INDEX_SUFFIX);
-                } else {
-                    editor.putString(key + ENTRY_ID_SUFFIX, entryId)
-                            .putLong(key + SORT_INDEX_SUFFIX, sortIndex)
-                            .putInt(key + ITEM_INDEX_SUFFIX, itemIndex);
+                if (state == null) {
+                    state = new EntryState();
+                    inMemoryEntries.put(key, state);
                 }
-                editor.apply();
-                lastAnchorPreferences = preferences;
-                lastAnchorKey = key;
-                lastAnchorEntryId = entryId;
-                lastAnchorSortIndex = sortIndex;
-                lastAnchorItemIndex = itemIndex;
-                hasLastAnchor = true;
+                state.hasAnchorState = true;
+                state.entryId = entryId;
+                state.sortIndex = sortIndex;
+                state.itemIndex = itemIndex;
+
+                PendingWrite pending = dirtyWrites.get(key);
+                if (pending == null) {
+                    pending = new PendingWrite();
+                    dirtyWrites.put(key, pending);
+                }
+                pending.anchorDirty = true;
+                pending.entryId = entryId;
+                pending.sortIndex = sortIndex;
+                pending.itemIndex = itemIndex;
+
+                if (!flushScheduled) {
+                    flushScheduled = true;
+                    shouldSchedule = true;
+                }
+            }
+            if (shouldSchedule) {
+                scheduleFlush();
             }
 
             if (NewXLogger.isLoggingEnabled()) {
@@ -448,19 +529,38 @@ public final class TimelineScrollPositionStore {
             SharedPreferences preferences = preferences();
             if (preferences == null) return;
 
+            boolean shouldSchedule = false;
             synchronized (SAVE_LOCK) {
-                if (preferences == lastSavedPreferences && key.equals(lastSavedKey)
-                        && index == lastSavedIndex && offset == lastSavedOffset) {
+                resetCacheIfPreferencesChangedLocked(preferences);
+                EntryState state = inMemoryEntries.get(key);
+                if (state != null && state.hasPosition
+                        && state.index == index && state.offset == offset) {
                     return;
                 }
-                preferences.edit()
-                        .putInt(key + INDEX_SUFFIX, index)
-                        .putInt(key + OFFSET_SUFFIX, offset)
-                        .apply();
-                lastSavedPreferences = preferences;
-                lastSavedKey = key;
-                lastSavedIndex = index;
-                lastSavedOffset = offset;
+                if (state == null) {
+                    state = new EntryState();
+                    inMemoryEntries.put(key, state);
+                }
+                state.hasPosition = true;
+                state.index = index;
+                state.offset = offset;
+
+                PendingWrite pending = dirtyWrites.get(key);
+                if (pending == null) {
+                    pending = new PendingWrite();
+                    dirtyWrites.put(key, pending);
+                }
+                pending.positionDirty = true;
+                pending.index = index;
+                pending.offset = offset;
+
+                if (!flushScheduled) {
+                    flushScheduled = true;
+                    shouldSchedule = true;
+                }
+            }
+            if (shouldSchedule) {
+                scheduleFlush();
             }
 
             if (NewXLogger.isLoggingEnabled()) {
@@ -556,6 +656,121 @@ public final class TimelineScrollPositionStore {
                 || "COMMUNITY_DETAIL_POSTS".equals(timelineName);
     }
 
+    /**
+     * Flushes any debounced position and anchor updates to {@link SharedPreferences} in a single
+     * {@code Editor.apply()} batch. Called by the coalesced flush timer and on UI backgrounding.
+     */
+    public static void flushPendingWrites() {
+        synchronized (SAVE_LOCK) {
+            flushScheduled = false;
+            if (activePreferences == null || dirtyWrites.isEmpty()) return;
+            try {
+                SharedPreferences.Editor editor = activePreferences.edit();
+                for (Map.Entry<String, PendingWrite> entry : dirtyWrites.entrySet()) {
+                    String key = entry.getKey();
+                    PendingWrite write = entry.getValue();
+                    if (write.positionDirty) {
+                        editor.putInt(key + INDEX_SUFFIX, write.index)
+                                .putInt(key + OFFSET_SUFFIX, write.offset);
+                    }
+                    if (write.anchorDirty) {
+                        if (write.entryId == null) {
+                            editor.remove(key + ENTRY_ID_SUFFIX)
+                                    .remove(key + SORT_INDEX_SUFFIX)
+                                    .remove(key + ITEM_INDEX_SUFFIX);
+                        } else {
+                            editor.putString(key + ENTRY_ID_SUFFIX, write.entryId)
+                                    .putLong(key + SORT_INDEX_SUFFIX, write.sortIndex)
+                                    .putInt(key + ITEM_INDEX_SUFFIX, write.itemIndex);
+                        }
+                    }
+                }
+                dirtyWrites.clear();
+                editor.apply();
+            } catch (Exception exception) {
+                NewXLogger.printException(() -> "Failed to flush NewX timeline positions", exception);
+            }
+        }
+    }
+
+    private static void resetCacheIfPreferencesChangedLocked(SharedPreferences preferences) {
+        if (activePreferences != preferences) {
+            activePreferences = preferences;
+            inMemoryEntries.clear();
+            dirtyWrites.clear();
+            flushScheduled = false;
+        }
+    }
+
+    private static void scheduleFlush() {
+        try {
+            flushScheduler.schedule(FLUSH_RUNNABLE, FLUSH_DELAY_MS);
+        } catch (RuntimeException exception) {
+            // Fall back to synchronous flush if the scheduler rejects the task.
+            flushPendingWrites();
+        }
+    }
+
+    private static void scheduleOnExecutor(Runnable task, long delayMs) {
+        ScheduledExecutorService executor = defaultFlushExecutor;
+        if (executor == null) {
+            synchronized (TimelineScrollPositionStore.class) {
+                executor = defaultFlushExecutor;
+                if (executor == null) {
+                    executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                        Thread thread = new Thread(runnable, "piko-scroll-flush");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+                    defaultFlushExecutor = executor;
+                }
+            }
+        }
+        executor.schedule(task, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private static void registerLifecycleFlush(Context context) {
+        if (lifecycleFlushRegistered) return;
+        Context appContext = context.getApplicationContext();
+        if (!(appContext instanceof Application application)) return;
+        lifecycleFlushRegistered = true;
+        application.registerComponentCallbacks(new ComponentCallbacks2() {
+            @Override
+            public void onTrimMemory(int level) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                    flushPendingWrites();
+                }
+            }
+
+            @Override
+            public void onConfigurationChanged(Configuration newConfig) {
+            }
+
+            @Override
+            public void onLowMemory() {
+                flushPendingWrites();
+            }
+        });
+    }
+
+    static void setPreferencesForTest(@Nullable SharedPreferences preferences) {
+        synchronized (SAVE_LOCK) {
+            cachedPreferences = preferences;
+            activePreferences = null;
+            inMemoryEntries.clear();
+            dirtyWrites.clear();
+            flushScheduled = false;
+            pendingAnchors.clear();
+            lastAccountId = 0L;
+        }
+    }
+
+    static void setFlushSchedulerForTest(@Nullable FlushScheduler scheduler) {
+        flushScheduler = scheduler != null
+                ? scheduler
+                : TimelineScrollPositionStore::scheduleOnExecutor;
+    }
+
     @Nullable
     private static SharedPreferences preferences() {
         SharedPreferences cached = cachedPreferences;
@@ -567,6 +782,7 @@ public final class TimelineScrollPositionStore {
         synchronized (TimelineScrollPositionStore.class) {
             cached = cachedPreferences;
             if (cached != null) return cached;
+            registerLifecycleFlush(context);
             cached = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
             cachedPreferences = cached;
             return cached;

@@ -19,9 +19,11 @@ import app.morphe.extension.crimera.ui.ButtonView;
 import app.morphe.extension.crimera.ui.DialogView;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -63,6 +65,8 @@ public final class InlineDownloadButton {
             "Download folder is no longer available \u2014 tap download again to choose a new one";
     // Click-time parsing and enqueue run here so the tap handler returns immediately.
     private static final ExecutorService CLICK_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ConcurrentHashMap<Class<?>, Field[]> EVENT_FIELDS_CACHE =
+            new ConcurrentHashMap<>();
     // The action entry contains only stable, non-post-specific values. Reuse it across cards so
     // scrolling does not allocate an action model for every composition.
     private static volatile Object cachedDownloadAction;
@@ -296,12 +300,11 @@ public final class InlineDownloadButton {
         return candidate != null && candidate == cachedDownloadAction;
     }
 
-    private static Object findActionEntry(Object event) {
+    static Object findActionEntry(Object event) {
         if (event == null) return null;
 
         try {
-            for (Field field : event.getClass().getDeclaredFields()) {
-                field.setAccessible(true);
+            for (Field field : cachedEventFields(event.getClass())) {
                 Object value = field.get(event);
                 if (isDownloadAction(value)) return value;
             }
@@ -309,6 +312,22 @@ public final class InlineDownloadButton {
             NewXLogger.printException(() -> "Failed to read the NewX inline action event", exception);
         }
         return null;
+    }
+
+    static Field[] cachedEventFields(Class<?> eventClass) {
+        Field[] cached = EVENT_FIELDS_CACHE.get(eventClass);
+        if (cached != null) return cached;
+
+        Field[] declared = eventClass.getDeclaredFields();
+        List<Field> candidates = new ArrayList<>(declared.length);
+        for (Field field : declared) {
+            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+            field.setAccessible(true);
+            candidates.add(field);
+        }
+        Field[] resolved = candidates.toArray(new Field[0]);
+        Field[] existing = EVENT_FIELDS_CACHE.putIfAbsent(eventClass, resolved);
+        return existing != null ? existing : resolved;
     }
 
     private static Object canonicalPost(Object post) {

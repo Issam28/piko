@@ -37,17 +37,29 @@ class DisableTelemetryPatchTest {
             method(owner, "h", listOf("Lcom/x/scribing/Trigger;"), "V", 2) {
                 add("return-void")
             }
-        val reporterClass = classDef(owner, methods = listOf(submit, structured, flushTrigger))
+        val enqueueWorker =
+            method(owner, "l", listOf("Z"), "V", 3) {
+                add("const-string v0, \"ScribesWorker-\"")
+                add("const-string v1, \"-oneTime\"")
+                add("return-void")
+            }
+        val reporterClass = classDef(owner, methods = listOf(submit, structured, flushTrigger, enqueueWorker))
 
         val resolved = resolveUserEventReporterTargets(listOf(reporterClass to submit))
         assertEquals(owner, resolved.ownerDescriptor)
         assertEquals("k", resolved.submitEventMethod.name)
         assertEquals("a", resolved.structuredEventMethod.name)
         assertEquals("h", resolved.flushTriggerMethod.name)
+        assertEquals("l", resolved.enqueueWorkerMethod.name)
 
-        val missingTrigger = classDef(owner, methods = listOf(submit, structured))
+        val missingTrigger = classDef(owner, methods = listOf(submit, structured, enqueueWorker))
         assertFailsWith<PatchException> {
             resolveUserEventReporterTargets(listOf(missingTrigger to submit))
+        }
+
+        val missingEnqueue = classDef(owner, methods = listOf(submit, structured, flushTrigger))
+        assertFailsWith<PatchException> {
+            resolveUserEventReporterTargets(listOf(missingEnqueue to submit))
         }
     }
 
