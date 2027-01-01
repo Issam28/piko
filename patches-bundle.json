@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-31T14:34:00",
-  "description": "## [3.15.0](https://github.com/Issam28/piko/compare/v3.14.1...v3.15.0) (2026-12-31)\n\n### ✨ Features & Changes\n\n* **Twitter (NewX):** Add support for X `12.57.0-beta.01`, keeping only `12.54.2-prod.01` and `12.57.0-beta.01` ([d56491d7](https://github.com/Issam28/piko/commit/d56491d7))\n* **Twitter:** Remove all legacy Twitter (`Old patches`) patches, extension, and unused resources, keeping only NewX patches for Twitter/X",
-  "download_url": "https://github.com/Issam28/piko/releases/download/v3.15.0/patches-3.15.0.mpp",
-  "version": "3.15.0"
+  "created_at": "2027-01-01T17:55:00",
+  "description": "## [3.15.1](https://github.com/Issam28/piko/compare/v3.15.0...v3.15.1) (2027-01-01)\n\n### 🐛 Bug Fixes\n\n* **Twitter (NewX):** Debounce `TimelineScrollPositionStore` writes into coalesced 600ms batches with an in-memory write-back cache and UI-hidden flush ([156793ef](https://github.com/Issam28/piko/commit/156793ef))\n* **Twitter (NewX):** Cache per-class reference `Field[]` in `InlineDownloadButton.findActionEntry()`\n* **Twitter (NewX):** Block `ScribesWorker` periodic safety-net and one-time enqueue schedulers in `Disable analytics and telemetry`",
+  "download_url": "https://github.com/Issam28/piko/releases/download/v3.15.1/patches-3.15.1.mpp",
+  "version": "3.15.1"
 }
